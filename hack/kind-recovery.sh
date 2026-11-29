@@ -22,7 +22,13 @@ load_image() {
   docker image inspect "$source" >/dev/null 2>&1 || docker pull "$source" >/dev/null
   local tag="recovery-$cluster:${dest%%:*}"
   docker tag "$source" "$tag"
-  if ! kind load docker-image "$tag" --name "$cluster"; then docker image rm "$tag"; return 1; fi
+  local arch
+  arch=$(docker image inspect --format '{{.Architecture}}' "$tag")
+  if ! docker image save --platform "linux/$arch" "$tag" |
+      docker exec -i "$cluster-control-plane" ctr -n k8s.io images import --platform "linux/$arch" -; then
+    docker image rm "$tag"
+    return 1
+  fi
   docker image rm "$tag" >/dev/null
   docker exec "$cluster-control-plane" ctr -n k8s.io images tag "docker.io/library/$tag" "docker.io/library/$dest" >/dev/null
 }

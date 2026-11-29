@@ -4,6 +4,8 @@ package controller
 
 import (
 	"context"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"strings"
 	"testing"
 
@@ -309,4 +311,36 @@ func testScheme(t *testing.T) *runtime.Scheme {
 		t.Fatalf("AddToScheme(rstream) error = %v", err)
 	}
 	return scheme
+}
+
+func TestReconcilePreservesRejectionAndIgnoresStaleAgentReadiness(t *testing.T) {
+	scheme := testScheme(t)
+	obj := &tunnelsv1alpha1.RstreamTunnel{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Generation: 2}, Status: tunnelsv1alpha1.RstreamTunnelStatus{LastError: "forbidden"}}
+	setCondition(&obj.Status.Conditions, 2, tunnelsv1alpha1.ConditionTunnelReady, metav1.ConditionFalse, tunnelsv1alpha1.ReasonTunnelRejected, "forbidden")
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(obj).WithObjects(obj).Build()
+	r := RstreamTunnelReconciler{Client: c, Scheme: scheme}
+	key := client.ObjectKeyFromObject(obj)
+	for _, available := range []bool{false, true} {
+		if err := r.markReconciled(t.Context(), obj, resources.ResolvedTarget{}, available); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Get(t.Context(), key, obj); err != nil {
+			t.Fatal(err)
+		}
+		cond := meta.FindStatusCondition(obj.Status.Conditions, tunnelsv1alpha1.ConditionReady)
+		if cond == nil || cond.Reason != tunnelsv1alpha1.ReasonTunnelRejected || obj.Status.LastError != "forbidden" {
+			t.Fatalf("terminal rejection lost: %+v", obj.Status)
+		}
+	}
+	stale := obj.DeepCopy()
+	stale.Generation--
+	if err := r.markTunnelBlocked(t.Context(), stale, tunnelsv1alpha1.ReasonInvalidSpec, "stale"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(t.Context(), key, obj); err != nil {
+		t.Fatal(err)
+	}
+	if obj.Status.LastError != "forbidden" {
+		t.Fatalf("stale controller overwrote current status: %+v", obj.Status)
+	}
 }

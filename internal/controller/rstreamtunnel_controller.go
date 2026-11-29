@@ -310,7 +310,10 @@ func (r *RstreamTunnelReconciler) markReconciled(ctx context.Context, tunnel *tu
 	names := resources.NamesFor(tunnel)
 	return patchTunnelStatus(ctx, r.Client, tunnel, func(current *tunnelsv1alpha1.RstreamTunnel) {
 		tunnelReady := meta.FindStatusCondition(current.Status.Conditions, tunnelsv1alpha1.ConditionTunnelReady)
-		if tunnelReady == nil || tunnelReady.ObservedGeneration != current.Generation || tunnelReady.Reason != tunnelsv1alpha1.ReasonTunnelRejected && tunnelReady.Reason != tunnelsv1alpha1.ReasonTunnelDisconnected {
+		if tunnelReady != nil && tunnelReady.ObservedGeneration != current.Generation {
+			tunnelReady = nil
+		}
+		if tunnelReady == nil || (tunnelReady.Reason != tunnelsv1alpha1.ReasonTunnelRejected && tunnelReady.Reason != tunnelsv1alpha1.ReasonTunnelDisconnected) {
 			current.Status.LastError = ""
 		}
 		current.Status.AgentDeployment = names.Deployment
@@ -320,19 +323,21 @@ func (r *RstreamTunnelReconciler) markReconciled(ctx context.Context, tunnel *tu
 		setCondition(&current.Status.Conditions, current.Generation, tunnelsv1alpha1.ConditionResolved, metav1.ConditionTrue, tunnelsv1alpha1.ReasonResolved, "Kubernetes target and rstream connection are resolved.")
 		if deploymentReady {
 			setCondition(&current.Status.Conditions, current.Generation, tunnelsv1alpha1.ConditionAgentReady, metav1.ConditionTrue, tunnelsv1alpha1.ReasonDeploymentAvailable, "Tunnel agent Deployment is available.")
-			if tunnelReady != nil && tunnelReady.ObservedGeneration == current.Generation && tunnelReady.Status == metav1.ConditionTrue {
-				setReady(&current.Status.Conditions, current.Generation, metav1.ConditionTrue, tunnelsv1alpha1.ReasonReady, "Tunnel is ready.")
-			} else if tunnelReady != nil && tunnelReady.ObservedGeneration == current.Generation && tunnelReady.Reason == tunnelsv1alpha1.ReasonTunnelRejected {
-				setReady(&current.Status.Conditions, current.Generation, metav1.ConditionFalse, tunnelReady.Reason, tunnelReady.Message)
-			} else {
-				setReady(&current.Status.Conditions, current.Generation, metav1.ConditionFalse, tunnelsv1alpha1.ReasonWaitingForTunnel, "Waiting for the rstream tunnel to become ready.")
-			}
 		} else {
 			setCondition(&current.Status.Conditions, current.Generation, tunnelsv1alpha1.ConditionAgentReady, metav1.ConditionFalse, tunnelsv1alpha1.ReasonDeploymentPending, "Tunnel agent Deployment is not available yet.")
 			if conditionStatus(current.Status.Conditions, tunnelsv1alpha1.ConditionTunnelReady) == metav1.ConditionUnknown {
 				setCondition(&current.Status.Conditions, current.Generation, tunnelsv1alpha1.ConditionTunnelReady, metav1.ConditionFalse, tunnelsv1alpha1.ReasonTunnelConnecting, "Tunnel agent has not reported readiness yet.")
 			}
+		}
+		switch {
+		case tunnelReady != nil && tunnelReady.Reason == tunnelsv1alpha1.ReasonTunnelRejected:
+			setReady(&current.Status.Conditions, current.Generation, metav1.ConditionFalse, tunnelReady.Reason, tunnelReady.Message)
+		case !deploymentReady:
 			setReady(&current.Status.Conditions, current.Generation, metav1.ConditionFalse, tunnelsv1alpha1.ReasonWaitingForDeployment, "Waiting for the tunnel agent Deployment to become available.")
+		case tunnelReady != nil && tunnelReady.Status == metav1.ConditionTrue:
+			setReady(&current.Status.Conditions, current.Generation, metav1.ConditionTrue, tunnelsv1alpha1.ReasonReady, "Tunnel is ready.")
+		default:
+			setReady(&current.Status.Conditions, current.Generation, metav1.ConditionFalse, tunnelsv1alpha1.ReasonWaitingForTunnel, "Waiting for the rstream tunnel to become ready.")
 		}
 	})
 }
