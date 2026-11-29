@@ -20,16 +20,16 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/rest"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	controllerconfig "sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 )
 
 func TestManagerRecoversWhenProjectAPIReturns(t *testing.T) {
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("run make test with envtest assets")
-	}
 	var healthy atomic.Bool
 	var calls atomic.Int32
 	var rotatedLookups atomic.Int32
@@ -49,48 +49,13 @@ func TestManagerRecoversWhenProjectAPIReturns(t *testing.T) {
 		fmt.Fprint(w, `{"id":"project","endpoint":"abc12345","routing":"global","domain":"global.example.com","enginePort":443}`)
 	}))
 	defer server.Close()
-	cluster := &envtest.Environment{CRDDirectoryPaths: []string{"../../config/crd/bases"}}
-	conf, err := cluster.Start()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := cluster.Stop(); err != nil {
-			t.Error(err)
-		}
-	}()
-	scheme := testScheme(t)
-	mgr, err := ctrl.NewManager(conf, ctrl.Options{Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"}, HealthProbeBindAddress: "0"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	rc := &RstreamConnectionReconciler{Client: mgr.GetClient(), Scheme: scheme}
-	if err = rc.SetupWithManager(mgr); err != nil {
-		t.Fatal(err)
-	}
-	tunnels := &RstreamTunnelReconciler{Client: mgr.GetClient(), Scheme: scheme, AgentImage: "fixture/agent:test"}
-	if err := tunnels.SetupWithManager(mgr); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- mgr.Start(ctx) }()
-	defer func() {
-		cancel()
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
-	}()
-	c, err := client.New(conf, client.Options{Scheme: scheme})
-	if err != nil {
-		t.Fatal(err)
-	}
+	ctx, c, rc, tunnels := startRecoveryManager(t, nil)
 	obj := &api.RstreamConnection{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "default"}, Spec: api.RstreamConnectionSpec{ProjectID: "project", APIURL: server.URL, TokenSecretRef: &api.SecretKeyRef{Name: "test", Key: "token"}}}
 	secret := &v1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"}, Data: map[string][]byte{"token": []byte("fixture")}}
-	if err = c.Create(ctx, secret); err != nil {
+	if err := c.Create(ctx, secret); err != nil {
 		t.Fatal(err)
 	}
-	if err = c.Create(ctx, obj); err != nil {
+	if err := c.Create(ctx, obj); err != nil {
 		t.Fatal(err)
 	}
 	service := &v1.Service{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"}, Spec: v1.ServiceSpec{Ports: []v1.ServicePort{{Name: "web", Port: 8080}}}}
@@ -171,7 +136,7 @@ func TestManagerRecoversWhenProjectAPIReturns(t *testing.T) {
 	}
 	lookupsBeforeRecovery := rotatedLookups.Load()
 	healthy.Store(true)
-	err = wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 22*time.Second, true, func(ctx context.Context) (bool, error) {
+	err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 22*time.Second, true, func(ctx context.Context) (bool, error) {
 		var current appsv1.Deployment
 		if err := c.Get(ctx, key, &current); err != nil {
 			return false, err
@@ -208,4 +173,56 @@ func TestManagerRecoversWhenProjectAPIReturns(t *testing.T) {
 		t.Fatal(err)
 	}
 	observe(true)
+}
+
+func startRecoveryManager(t *testing.T, configure func(*rest.Config) *rest.Config) (context.Context, client.Client, *RstreamConnectionReconciler, *RstreamTunnelReconciler) {
+	t.Helper()
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		t.Skip("run make test with envtest assets")
+	}
+	cluster := &envtest.Environment{CRDDirectoryPaths: []string{"../../config/crd/bases"}}
+	conf, err := cluster.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := cluster.Stop(); err != nil {
+			t.Error(err)
+		}
+	})
+	scheme := testScheme(t)
+	managerConf := conf
+	if configure != nil {
+		managerConf = configure(conf)
+	}
+	// These independent managers reuse controller names in this test process.
+	mgr, err := ctrl.NewManager(managerConf, ctrl.Options{
+		Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"}, HealthProbeBindAddress: "0",
+		Controller: controllerconfig.Controller{SkipNameValidation: ptr.To(true)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc := &RstreamConnectionReconciler{Client: mgr.GetClient(), Scheme: scheme}
+	if err = rc.SetupWithManager(mgr); err != nil {
+		t.Fatal(err)
+	}
+	tunnels := &RstreamTunnelReconciler{Client: mgr.GetClient(), Scheme: scheme, AgentImage: "fixture/agent:test"}
+	if err := tunnels.SetupWithManager(mgr); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- mgr.Start(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	c, err := client.New(conf, client.Options{Scheme: scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ctx, c, rc, tunnels
 }
