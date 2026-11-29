@@ -19,6 +19,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -96,9 +97,14 @@ func TestManagerConvergesAfterKubernetesWatchOutage(t *testing.T) {
 		}
 	}
 	originalService, stable, removed := service(8080), tunnel("stable"), tunnel("removed")
+	missingService, unresolved := service(8081), tunnel("unresolved")
+	missingService.Name = "missing"
+	unresolved.Spec.Target.Service.Name = missingService.Name
 	create(&corev1.Secret{ObjectMeta: metadata("token"), Data: map[string][]byte{"token": []byte("fixture")}})
 	create(&api.RstreamConnection{ObjectMeta: metadata("default"), Spec: api.RstreamConnectionSpec{Engine: "project.c.example.com:443", TokenSecretRef: &api.SecretKeyRef{Name: "token", Key: "token"}}})
 	create(originalService)
+	create(missingService)
+	create(unresolved)
 	create(stable)
 	create(removed)
 	awaitTarget := func(obj *api.RstreamTunnel, address string) *appsv1.Deployment {
@@ -119,9 +125,11 @@ func TestManagerConvergesAfterKubernetesWatchOutage(t *testing.T) {
 	}
 	before := awaitTarget(stable, "origin.default.svc:8080")
 	old := awaitTarget(removed, "origin.default.svc:8080")
+	originalUnresolved := awaitTarget(unresolved, "missing.default.svc:8081")
 	disconnected.Store(true)
 	proxy.CloseClientConnections()
 	remove(removed)
+	remove(missingService)
 	remove(originalService)
 	create(service(9090))
 	added := tunnel("added")
@@ -149,6 +157,17 @@ func TestManagerConvergesAfterKubernetesWatchOutage(t *testing.T) {
 		}
 		return true, nil
 	})
+	waitFor("surviving tunnel reports deleted Service", func(ctx context.Context) (bool, error) {
+		var current api.RstreamTunnel
+		if err := c.Get(ctx, client.ObjectKeyFromObject(unresolved), &current); err != nil {
+			return false, err
+		}
+		ready := meta.FindStatusCondition(current.Status.Conditions, api.ConditionReady)
+		return ready != nil && ready.Status == metav1.ConditionFalse && ready.Reason == api.ReasonServiceMissing, nil
+	})
+	if err := c.Get(ctx, client.ObjectKeyFromObject(originalUnresolved), &dep); err != nil || dep.UID != originalUnresolved.UID {
+		t.Fatalf("missing Service should retain its agent Deployment: %v", err)
+	}
 	if !expired.Load() || !snapshot.Load() {
 		t.Fatal("Service informer did not recover from expired history via a new snapshot")
 	}
