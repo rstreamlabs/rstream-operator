@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import socketserver
 import ssl
 import sys
 import time
@@ -50,6 +51,18 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class SilentHandshake(socketserver.BaseRequestHandler):
+    def handle(self):
+        # Accept the real ClientHello but leave the deadline with the agent.
+        if not self.request.recv(4096):
+            return
+        start = time.monotonic()
+        while self.request.recv(4096):
+            pass
+        if time.monotonic() - start >= 1:
+            print("client ended an unanswered handshake", flush=True)
+
+
 def probe(token, expected):
     context = ssl.create_default_context(cafile="/trust/ca.pem")
     with socket.create_connection((ENGINE, 443), timeout=4) as raw:
@@ -68,6 +81,9 @@ if __name__ == "__main__":
     elif sys.argv[1] == "probe":
         probe("anonymous", (401,))
         probe(os.environ["ORIGIN"], (200,))
+    elif sys.argv[1] == "timeout":
+        with socketserver.ThreadingTCPServer(("", 443), SilentHandshake) as server:
+            server.serve_forever()
     elif sys.argv[1] == "offline":
         trust = ssl.create_default_context(cafile="/trust/ca.pem")
         with socket.create_connection((ENGINE, 443), timeout=4) as raw:
