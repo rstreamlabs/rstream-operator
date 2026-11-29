@@ -38,6 +38,10 @@ func TestManagerRecoversWhenProjectAPIReturns(t *testing.T) {
 		if r.Header.Get("Authorization") == "Bearer rotated-fixture" {
 			rotatedLookups.Add(1)
 		}
+		if r.Header.Get("Authorization") == "Bearer revoked-fixture" {
+			http.Error(w, "revoked credential", http.StatusForbidden)
+			return
+		}
 		if !healthy.Load() {
 			http.Error(w, "unavailable", 503)
 			return
@@ -178,4 +182,30 @@ func TestManagerRecoversWhenProjectAPIReturns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rotated credential failed to reconcile after project recovery: %v", err)
 	}
+
+	// A permanent rejection applies to this credential. A subsequent Secret
+	// event must still unblock the connection without editing either CR.
+	secret.Data["token"] = []byte("revoked-fixture")
+	if err := c.Update(ctx, secret); err != nil {
+		t.Fatal(err)
+	}
+	err = wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 15*time.Second, true, func(ctx context.Context) (bool, error) {
+		if err := c.Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
+			return false, err
+		}
+		ready := meta.FindStatusCondition(obj.Status.Conditions, api.ConditionReady)
+		return ready != nil && ready.Status == metav1.ConditionFalse && ready.Reason == api.ReasonInvalidSpec, nil
+	})
+	if err != nil {
+		t.Fatalf("revoked credential was not reported: %v", err)
+	}
+	result, err := rc.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(obj)})
+	if err != nil || !result.IsZero() {
+		t.Fatalf("rejected credential scheduled a retry: result=%v err=%v", result, err)
+	}
+	secret.Data["token"] = []byte("valid-replacement")
+	if err := c.Update(ctx, secret); err != nil {
+		t.Fatal(err)
+	}
+	observe(true)
 }

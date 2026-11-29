@@ -92,6 +92,8 @@ for ((i=0;i<2;i++)); do
   kubectl scale deployment/engine --replicas=0
   kubectl wait --for=condition=Ready=False rstreamtunnel/web --timeout=90s
 done
+check_backoff() { kubectl logs "$agent" | python3 hack/recovery/fixture.py check-backoff; }
+wait_for check_backoff
 # Keep the isolated Pod object until kubelet has recorded the process exit.
 test -z "$(kubectl get pod "$agent" -o jsonpath='{.metadata.finalizers[*]}')"
 kubectl patch pod "$agent" --type=merge -p '{"metadata":{"finalizers":["tests.rstream.io/observe-exit"]}}'

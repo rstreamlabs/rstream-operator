@@ -78,6 +78,20 @@ def probe(token, expected):
 if __name__ == "__main__":
     if sys.argv[1] == "credentials":
         write_credentials(Path(sys.argv[2]))
+    elif sys.argv[1] == "check-backoff":
+        attempts = [json.loads(line) for line in sys.stdin if line.strip()]
+        after_online = False
+        checked = 0
+        for event in attempts:
+            if event.get("msg") == "Tunnel online":
+                after_online = True
+            elif after_online and event.get("msg") == "Tunnel disconnected; retrying":
+                if event.get("retry_in") != "1s":
+                    raise ValueError("a recovered tunnel retained its previous backoff")
+                after_online = False
+                checked += 1
+        if checked < 2:
+            sys.exit(1)
     elif sys.argv[1] == "probe":
         probe("anonymous", (401,))
         probe(os.environ["ORIGIN"], (200,))
