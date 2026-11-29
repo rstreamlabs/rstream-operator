@@ -83,6 +83,18 @@ for ((i=0;i<2;i++)); do
   kubectl scale deployment/engine --replicas=0
   kubectl wait --for=condition=Ready=False rstreamtunnel/web --timeout=90s
 done
-kubectl delete rstreamtunnel/web --timeout=90s
+# Keep the isolated Pod object until kubelet has recorded the process exit.
+test -z "$(kubectl get pod "$agent" -o jsonpath='{.metadata.finalizers[*]}')"
+kubectl patch pod "$agent" --type=merge -p '{"metadata":{"finalizers":["tests.rstream.io/observe-exit"]}}'
+grace=$(kubectl get pod "$agent" -o jsonpath='{.spec.terminationGracePeriodSeconds}')
+kubectl delete rstreamtunnel/web --wait=false
+kubectl wait --for="jsonpath={.metadata.deletionTimestamp}" "pod/$agent" --timeout=45s
+kubectl wait --for="jsonpath={.status.containerStatuses[0].state.terminated.exitCode}=0" "pod/$agent" --timeout="$((grace + 5))s"
+kubectl patch pod "$agent" --type=json -p='[{"op":"test","path":"/metadata/finalizers/0","value":"tests.rstream.io/observe-exit"},{"op":"remove","path":"/metadata/finalizers/0"}]'
 kubectl wait --for=delete "pod/$agent" --timeout=90s
-echo "Project and authenticated route recovered without replacing the agent. Deletion completed during retry."
+kubectl wait --for=delete rstreamtunnel/web --timeout=30s
+kubectl scale deployment/engine --replicas=1
+kubectl rollout status deployment/engine --timeout=90s
+wait_for kubectl exec fixture -- python /fixture/fixture.py offline
+test -z "$(kubectl get pods -l rstream.io/tunnel-name=web -o name)"
+echo "The agent exited with code zero during retry and the deleted route stayed offline after Engine recovery."

@@ -13,10 +13,13 @@ import (
 	"time"
 
 	api "github.com/rstreamlabs/rstream-operator/api/v1alpha1"
+	"github.com/rstreamlabs/rstream-operator/internal/resources"
+	appsv1 "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/wait"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -29,8 +32,12 @@ func TestManagerRecoversWhenProjectAPIReturns(t *testing.T) {
 	}
 	var healthy atomic.Bool
 	var calls atomic.Int32
+	var rotatedLookups atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
+		if r.Header.Get("Authorization") == "Bearer rotated-fixture" {
+			rotatedLookups.Add(1)
+		}
 		if !healthy.Load() {
 			http.Error(w, "unavailable", 503)
 			return
@@ -134,5 +141,41 @@ func TestManagerRecoversWhenProjectAPIReturns(t *testing.T) {
 	observe(true)
 	if calls.Load() <= before {
 		t.Fatal("no project lookup occurred after recovery")
+	}
+
+	key := client.ObjectKey{Namespace: tunnel.Namespace, Name: tunnel.Status.AgentDeployment}
+	var original appsv1.Deployment
+	if err := c.Get(ctx, key, &original); err != nil {
+		t.Fatal(err)
+	}
+	initialHash := original.Spec.Template.Annotations[resources.AnnotationConfigHash]
+	if initialHash == "" {
+		t.Fatal("deployment has no configuration hash")
+	}
+	healthy.Store(false)
+	secret.Data["token"] = []byte("rotated-fixture")
+	if err := c.Update(ctx, secret); err != nil {
+		t.Fatal(err)
+	}
+	observe(false)
+	var during appsv1.Deployment
+	if err := c.Get(ctx, key, &during); err != nil {
+		t.Fatal(err)
+	}
+	if during.UID != original.UID || during.Spec.Template.Annotations[resources.AnnotationConfigHash] != initialHash {
+		t.Fatal("project outage replaced or changed the working Deployment")
+	}
+	lookupsBeforeRecovery := rotatedLookups.Load()
+	healthy.Store(true)
+	err = wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 22*time.Second, true, func(ctx context.Context) (bool, error) {
+		var current appsv1.Deployment
+		if err := c.Get(ctx, key, &current); err != nil {
+			return false, err
+		}
+		hash := current.Spec.Template.Annotations[resources.AnnotationConfigHash]
+		return current.UID == original.UID && hash != "" && hash != initialHash && rotatedLookups.Load() > lookupsBeforeRecovery, nil
+	})
+	if err != nil {
+		t.Fatalf("rotated credential failed to reconcile after project recovery: %v", err)
 	}
 }
