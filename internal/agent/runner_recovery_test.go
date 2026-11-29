@@ -153,3 +153,72 @@ func TestAgentRelayCancellationJoinsActiveIO(t *testing.T) {
 		})
 	}
 }
+
+func TestProxyTCPPreservesResponseAfterClientHalfClose(t *testing.T) {
+	deadline := time.Now().Add(5 * time.Second)
+	listen := func() *net.TCPListener {
+		t.Helper()
+		l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+		if err := l.SetDeadline(deadline); err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	accept := func(l *net.TCPListener) *net.TCPConn {
+		t.Helper()
+		c, err := l.AcceptTCP()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		if err := c.SetDeadline(deadline); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	front, back := listen(), listen()
+	client, err := net.DialTCP("tcp4", nil, front.Addr().(*net.TCPAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	inbound := accept(front)
+	host, port, err := net.SplitHostPort(back.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		proxyTCP(ctx, inbound, agentconfig.TargetConfig{Host: host, Port: port}, slog.Default())
+	}()
+	defer func() { cancel(); <-done }()
+	backend := accept(back)
+	if _, err := io.WriteString(client, "request"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := io.ReadAll(backend); err != nil || string(data) != "request" {
+		t.Fatalf("backend received %q, error %v", data, err)
+	}
+	if _, err := io.WriteString(backend, "response after EOF"); err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := io.ReadAll(client); err != nil || string(data) != "response after EOF" {
+		t.Fatalf("client received %q, error %v", data, err)
+	}
+	<-done
+}

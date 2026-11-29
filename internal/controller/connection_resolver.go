@@ -82,6 +82,7 @@ func (defaultConnectionResolver) Resolve(ctx context.Context, connection *tunnel
 		return connectionResolution{}, errors.New("tokenSecretRef is required when projectEndpoint or projectID is used")
 	}
 	client := controlplane.NewClient(apiURL, token, controlplane.WithHeaders(headers))
+	defer client.CloseIdleConnections()
 	if endpoint := strings.TrimSpace(connection.Spec.ProjectEndpoint); endpoint != "" {
 		project, err := client.ResolveProjectByEndpoint(ctx, endpoint)
 		if err != nil {

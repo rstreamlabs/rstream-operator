@@ -361,12 +361,13 @@ func (r *RstreamTunnelReconciler) finalize(ctx context.Context, tunnel *tunnelsv
 			return err
 		}
 	}
-	controllerutil.RemoveFinalizer(tunnel, tunnelFinalizer)
 	var latest tunnelsv1alpha1.RstreamTunnel
 	if err := r.Get(ctx, types.NamespacedName{Namespace: tunnel.Namespace, Name: tunnel.Name}, &latest); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	controllerutil.RemoveFinalizer(&latest, tunnelFinalizer)
+	if latest.UID != tunnel.UID || latest.DeletionTimestamp.IsZero() || !controllerutil.RemoveFinalizer(&latest, tunnelFinalizer) {
+		return nil
+	}
 	return r.Update(ctx, &latest)
 }
 
