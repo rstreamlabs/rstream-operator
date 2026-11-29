@@ -63,8 +63,10 @@ vet:
 	go vet ./...
 
 .PHONY: test
+TEST_FLAGS ?=
 test: manifests helm-crds generate fmt vet test-scripts envtest
-	KUBEBUILDER_ASSETS="$$( $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path )" go test ./...
+	@set -e; assets="$$( $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path )"; \
+	 test -x "$$assets/kube-apiserver"; KUBEBUILDER_ASSETS="$$assets" go test $(TEST_FLAGS) ./...
 
 .PHONY: test-scripts
 test-scripts:

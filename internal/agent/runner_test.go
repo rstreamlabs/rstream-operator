@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"sync"
 	"testing"
 
 	"github.com/rstreamlabs/rstream-operator/internal/agentconfig"
@@ -69,7 +70,7 @@ func (*timeoutPacketListener) Addr() net.Addr {
 
 func TestServeTCPRetriesTimeoutAndReturnsTerminalError(t *testing.T) {
 	listener := &timeoutTCPListener{}
-	err := serveTCP(listener, agentconfig.TargetConfig{}, slog.Default())
+	err := serveTCP(t.Context(), listener, agentconfig.TargetConfig{}, slog.Default(), new(sync.WaitGroup))
 	if !errors.Is(err, errAcceptStopped) {
 		t.Fatalf("serveTCP() error = %v, want %v", err, errAcceptStopped)
 	}
@@ -80,7 +81,7 @@ func TestServeTCPRetriesTimeoutAndReturnsTerminalError(t *testing.T) {
 
 func TestServeUDPRetriesTimeoutAndReturnsTerminalError(t *testing.T) {
 	listener := &timeoutPacketListener{}
-	err := serveUDP(listener, agentconfig.TargetConfig{}, slog.Default())
+	err := serveUDP(t.Context(), listener, agentconfig.TargetConfig{}, slog.Default(), new(sync.WaitGroup))
 	if !errors.Is(err, errAcceptStopped) {
 		t.Fatalf("serveUDP() error = %v, want %v", err, errAcceptStopped)
 	}

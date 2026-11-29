@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -37,7 +38,7 @@ func (r *RstreamConnectionReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	}
 	refs := secretRefs(&connection)
 	if len(refs) == 0 {
-		return ctrl.Result{}, r.markConnection(ctx, req.NamespacedName, metav1.ConditionFalse, tunnelsv1alpha1.ReasonSecretMissing, "tokenSecretRef or mtls is required")
+		return ctrl.Result{}, r.markConnection(ctx, &connection, metav1.ConditionFalse, tunnelsv1alpha1.ReasonSecretMissing, "tokenSecretRef or mtls is required")
 	}
 	token := ""
 	headers := make(map[string]string, len(connection.Spec.ControlPlaneHeaders))
@@ -46,12 +47,12 @@ func (r *RstreamConnectionReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		key := types.NamespacedName{Namespace: connection.Namespace, Name: ref.Name}
 		if err := r.Get(ctx, key, &secret); err != nil {
 			if apierrors.IsNotFound(err) {
-				return ctrl.Result{}, r.markConnection(ctx, req.NamespacedName, metav1.ConditionFalse, tunnelsv1alpha1.ReasonSecretMissing, fmt.Sprintf("Secret %q was not found", ref.Name))
+				return ctrl.Result{}, r.markConnection(ctx, &connection, metav1.ConditionFalse, tunnelsv1alpha1.ReasonSecretMissing, fmt.Sprintf("Secret %q was not found", ref.Name))
 			}
 			return ctrl.Result{}, err
 		}
 		if err := validateSecretKey(&secret, ref); err != nil {
-			return ctrl.Result{}, r.markConnection(ctx, req.NamespacedName, metav1.ConditionFalse, tunnelsv1alpha1.ReasonSecretMissing, err.Error())
+			return ctrl.Result{}, r.markConnection(ctx, &connection, metav1.ConditionFalse, tunnelsv1alpha1.ReasonSecretMissing, err.Error())
 		}
 		if connection.Spec.TokenSecretRef != nil && ref.Name == connection.Spec.TokenSecretRef.Name && ref.Key == connection.Spec.TokenSecretRef.Key {
 			token = strings.TrimSpace(string(secret.Data[ref.Key]))
@@ -60,9 +61,15 @@ func (r *RstreamConnectionReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	}
 	resolution, err := r.connectionResolver().Resolve(ctx, &connection, token, headers)
 	if err != nil {
-		return ctrl.Result{}, r.markConnection(ctx, req.NamespacedName, metav1.ConditionFalse, tunnelsv1alpha1.ReasonInvalidSpec, err.Error())
+		if ctx.Err() != nil {
+			return ctrl.Result{}, context.Cause(ctx)
+		}
+		if errors.Is(err, errProjectLookupUnavailable) {
+			return projectLookupResult(r.markConnection(ctx, &connection, metav1.ConditionFalse, tunnelsv1alpha1.ReasonProjectLookupUnavailable, err.Error()))
+		}
+		return ctrl.Result{}, r.markConnection(ctx, &connection, metav1.ConditionFalse, tunnelsv1alpha1.ReasonInvalidSpec, err.Error())
 	}
-	return ctrl.Result{}, r.markConnectionReady(ctx, req.NamespacedName, resolution)
+	return ctrl.Result{}, r.markConnectionReady(ctx, &connection, resolution)
 }
 
 func (r *RstreamConnectionReconciler) connectionResolver() connectionResolver {
@@ -72,8 +79,8 @@ func (r *RstreamConnectionReconciler) connectionResolver() connectionResolver {
 	return defaultConnectionResolver{}
 }
 
-func (r *RstreamConnectionReconciler) markConnection(ctx context.Context, key types.NamespacedName, status metav1.ConditionStatus, reason, message string) error {
-	return patchConnectionStatus(ctx, r.Client, key, func(connection *tunnelsv1alpha1.RstreamConnection) {
+func (r *RstreamConnectionReconciler) markConnection(ctx context.Context, observed *tunnelsv1alpha1.RstreamConnection, status metav1.ConditionStatus, reason, message string) error {
+	return patchConnectionStatus(ctx, r.Client, observed, func(connection *tunnelsv1alpha1.RstreamConnection) {
 		if status != metav1.ConditionTrue {
 			connection.Status.APIURL = ""
 			connection.Status.ProjectID = ""
@@ -85,8 +92,8 @@ func (r *RstreamConnectionReconciler) markConnection(ctx context.Context, key ty
 	})
 }
 
-func (r *RstreamConnectionReconciler) markConnectionReady(ctx context.Context, key types.NamespacedName, resolution connectionResolution) error {
-	return patchConnectionStatus(ctx, r.Client, key, func(connection *tunnelsv1alpha1.RstreamConnection) {
+func (r *RstreamConnectionReconciler) markConnectionReady(ctx context.Context, observed *tunnelsv1alpha1.RstreamConnection, resolution connectionResolution) error {
+	return patchConnectionStatus(ctx, r.Client, observed, func(connection *tunnelsv1alpha1.RstreamConnection) {
 		connection.Status.APIURL = resolution.APIURL
 		connection.Status.ProjectID = resolution.ProjectID
 		connection.Status.ProjectEndpoint = resolution.ProjectEndpoint

@@ -7,45 +7,57 @@ import (
 	"time"
 
 	tunnelsv1alpha1 "github.com/rstreamlabs/rstream-operator/api/v1alpha1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-func patchTunnelStatus(ctx context.Context, c client.Client, key types.NamespacedName, mutate func(*tunnelsv1alpha1.RstreamTunnel)) error {
+func patchTunnelStatus(ctx context.Context, c client.Client, observed *tunnelsv1alpha1.RstreamTunnel, mutate func(*tunnelsv1alpha1.RstreamTunnel)) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var tunnel tunnelsv1alpha1.RstreamTunnel
-		if err := c.Get(ctx, key, &tunnel); err != nil {
+		if err := c.Get(ctx, client.ObjectKeyFromObject(observed), &tunnel); err != nil {
 			if apierrors.IsNotFound(err) {
 				return nil
 			}
 			return err
+		}
+		if observed.UID != tunnel.UID || observed.Generation != tunnel.Generation || !observed.DeletionTimestamp.Equal(tunnel.DeletionTimestamp) {
+			return nil
 		}
 		before := tunnel.DeepCopy()
 		tunnel.Status.ObservedGeneration = tunnel.Generation
 		mutate(&tunnel)
 		normalizeConditions(tunnel.Status.Conditions)
-		return c.Status().Patch(ctx, &tunnel, client.MergeFrom(before))
+		if equality.Semantic.DeepEqual(before.Status, tunnel.Status) {
+			return nil
+		}
+		return c.Status().Patch(ctx, &tunnel, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 	})
 }
 
-func patchConnectionStatus(ctx context.Context, c client.Client, key types.NamespacedName, mutate func(*tunnelsv1alpha1.RstreamConnection)) error {
+func patchConnectionStatus(ctx context.Context, c client.Client, observed *tunnelsv1alpha1.RstreamConnection, mutate func(*tunnelsv1alpha1.RstreamConnection)) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var connection tunnelsv1alpha1.RstreamConnection
-		if err := c.Get(ctx, key, &connection); err != nil {
+		if err := c.Get(ctx, client.ObjectKeyFromObject(observed), &connection); err != nil {
 			if apierrors.IsNotFound(err) {
 				return nil
 			}
 			return err
 		}
+		if observed.UID != connection.UID || observed.Generation != connection.Generation || !observed.DeletionTimestamp.Equal(connection.DeletionTimestamp) {
+			return nil
+		}
 		before := connection.DeepCopy()
 		connection.Status.ObservedGeneration = connection.Generation
 		mutate(&connection)
 		normalizeConditions(connection.Status.Conditions)
-		return c.Status().Patch(ctx, &connection, client.MergeFrom(before))
+		if equality.Semantic.DeepEqual(before.Status, connection.Status) {
+			return nil
+		}
+		return c.Status().Patch(ctx, &connection, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 	})
 }
 

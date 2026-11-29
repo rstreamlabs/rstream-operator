@@ -37,6 +37,7 @@ func NewRstreamClient(cfg agentconfig.Config) (*rstream.Client, error) {
 		Token:           token,
 		TLSClientConfig: tlsConfig,
 		Transport:       transport,
+		OwnTransport:    true,
 	})
 }
 
