@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"strconv"
 )
 
 type BuildOptions struct {
@@ -89,7 +90,10 @@ func ApplyDeployment(dep *appsv1.Deployment, tunnel *tunnelsv1alpha1.RstreamTunn
 				"--config=/etc/rstream-agent/" + ConfigFileName,
 				"--health-bind-address=:8081",
 			},
-			Env:             agentEnv(connection),
+			Env: append(agentEnv(connection),
+				corev1.EnvVar{Name: "RSTREAM_TUNNEL_UID", Value: string(tunnel.UID)},
+				corev1.EnvVar{Name: "RSTREAM_TUNNEL_GENERATION", Value: strconv.FormatInt(tunnel.Generation, 10)},
+			),
 			Ports:           []corev1.ContainerPort{{Name: "health", ContainerPort: 8081, Protocol: corev1.ProtocolTCP}},
 			VolumeMounts:    agentVolumeMounts(connection),
 			Resources:       agentResources(tunnel),

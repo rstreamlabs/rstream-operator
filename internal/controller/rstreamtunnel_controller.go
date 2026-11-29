@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -24,6 +26,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
+
+var errDependencyRead = errors.New("read Kubernetes dependency")
 
 const tunnelFinalizer = "tunnels.rstream.io/finalizer"
 
@@ -69,18 +73,27 @@ func (r *RstreamTunnelReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		return ctrl.Result{}, nil
 	}
 	if err := validateTunnelSpec(&tunnel); err != nil {
-		_ = r.markTunnelBlocked(ctx, req.NamespacedName, tunnelsv1alpha1.ReasonInvalidSpec, err.Error())
-		return ctrl.Result{}, nil
+		return ctrl.Result{}, r.markTunnelBlocked(ctx, &tunnel, tunnelsv1alpha1.ReasonInvalidSpec, err.Error())
 	}
 	resolvedConnection, err := r.resolveConnection(ctx, &tunnel)
 	if err != nil {
-		_ = r.markTunnelBlocked(ctx, req.NamespacedName, tunnelsv1alpha1.ReasonConnectionMissing, err.Error())
-		return ctrl.Result{}, nil
+		if ctx.Err() != nil {
+			return ctrl.Result{}, context.Cause(ctx)
+		}
+		if errors.Is(err, errDependencyRead) {
+			return ctrl.Result{}, err
+		}
+		if errors.Is(err, errProjectLookupUnavailable) {
+			return projectLookupResult(r.markTunnelBlocked(ctx, &tunnel, tunnelsv1alpha1.ReasonProjectLookupUnavailable, err.Error()))
+		}
+		return ctrl.Result{}, r.markTunnelBlocked(ctx, &tunnel, tunnelsv1alpha1.ReasonConnectionMissing, err.Error())
 	}
 	target, err := r.resolveTarget(ctx, &tunnel)
 	if err != nil {
-		_ = r.markTargetBlocked(ctx, req.NamespacedName, err)
-		return ctrl.Result{}, nil
+		if errors.Is(err, errDependencyRead) {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{}, r.markTargetBlocked(ctx, &tunnel, err)
 	}
 	agentConfig := resources.BuildAgentConfig(&tunnel, resolvedConnection.Connection, target, requestedHostname(&tunnel), resolvedConnection.Engine)
 	agentConfig.Connection.StableDomainEngine = resolvedConnection.StableDomainEngine
@@ -101,7 +114,7 @@ func (r *RstreamTunnelReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.markReconciled(ctx, req.NamespacedName, &tunnel, target, deploymentReady); err != nil {
+	if err := r.markReconciled(ctx, &tunnel, target, deploymentReady); err != nil {
 		return ctrl.Result{}, err
 	}
 	logger.V(1).Info("Tunnel reconciled")
@@ -125,7 +138,7 @@ func (r *RstreamTunnelReconciler) resolveConnection(ctx context.Context, tunnel 
 		if apierrors.IsNotFound(err) {
 			return resolvedConnection{}, fmt.Errorf("RstreamConnection %q was not found", key.Name)
 		}
-		return resolvedConnection{}, err
+		return resolvedConnection{}, fmt.Errorf("%w: %w", errDependencyRead, err)
 	}
 	refs := secretRefs(&connection)
 	if len(refs) == 0 {
@@ -145,7 +158,7 @@ func (r *RstreamTunnelReconciler) resolveConnection(ctx context.Context, tunnel 
 			if apierrors.IsNotFound(err) {
 				return resolvedConnection{}, fmt.Errorf("secret %q was not found", ref.Name)
 			}
-			return resolvedConnection{}, err
+			return resolvedConnection{}, fmt.Errorf("%w: %w", errDependencyRead, err)
 		}
 		if err := validateSecretKey(&secret, ref); err != nil {
 			return resolvedConnection{}, err
@@ -185,7 +198,7 @@ func (r *RstreamTunnelReconciler) resolveTarget(ctx context.Context, tunnel *tun
 		if apierrors.IsNotFound(err) {
 			return resources.ResolvedTarget{}, fmt.Errorf("service %q was not found in namespace %q", key.Name, key.Namespace)
 		}
-		return resources.ResolvedTarget{}, err
+		return resources.ResolvedTarget{}, fmt.Errorf("%w: %w", errDependencyRead, err)
 	}
 	return resolveServiceTarget(tunnel, &svc)
 }
@@ -275,17 +288,17 @@ func (r *RstreamTunnelReconciler) deploymentReady(ctx context.Context, tunnel *t
 	return dep.Status.AvailableReplicas >= 1 && dep.Status.ReadyReplicas >= 1, nil
 }
 
-func (r *RstreamTunnelReconciler) markTunnelBlocked(ctx context.Context, key types.NamespacedName, reason, message string) error {
-	return patchTunnelStatus(ctx, r.Client, key, func(tunnel *tunnelsv1alpha1.RstreamTunnel) {
+func (r *RstreamTunnelReconciler) markTunnelBlocked(ctx context.Context, observed *tunnelsv1alpha1.RstreamTunnel, reason, message string) error {
+	return patchTunnelStatus(ctx, r.Client, observed, func(tunnel *tunnelsv1alpha1.RstreamTunnel) {
 		tunnel.Status.LastError = message
 		setCondition(&tunnel.Status.Conditions, tunnel.Generation, tunnelsv1alpha1.ConditionAccepted, metav1.ConditionFalse, reason, message)
 		setReady(&tunnel.Status.Conditions, tunnel.Generation, metav1.ConditionFalse, reason, message)
 	})
 }
 
-func (r *RstreamTunnelReconciler) markTargetBlocked(ctx context.Context, key types.NamespacedName, err error) error {
+func (r *RstreamTunnelReconciler) markTargetBlocked(ctx context.Context, observed *tunnelsv1alpha1.RstreamTunnel, err error) error {
 	message := err.Error()
-	return patchTunnelStatus(ctx, r.Client, key, func(tunnel *tunnelsv1alpha1.RstreamTunnel) {
+	return patchTunnelStatus(ctx, r.Client, observed, func(tunnel *tunnelsv1alpha1.RstreamTunnel) {
 		tunnel.Status.LastError = message
 		setCondition(&tunnel.Status.Conditions, tunnel.Generation, tunnelsv1alpha1.ConditionAccepted, metav1.ConditionTrue, tunnelsv1alpha1.ReasonAccepted, "Tunnel spec is accepted.")
 		setCondition(&tunnel.Status.Conditions, tunnel.Generation, tunnelsv1alpha1.ConditionResolved, metav1.ConditionFalse, tunnelsv1alpha1.ReasonServiceMissing, message)
@@ -293,10 +306,16 @@ func (r *RstreamTunnelReconciler) markTargetBlocked(ctx context.Context, key typ
 	})
 }
 
-func (r *RstreamTunnelReconciler) markReconciled(ctx context.Context, key types.NamespacedName, tunnel *tunnelsv1alpha1.RstreamTunnel, target resources.ResolvedTarget, deploymentReady bool) error {
+func (r *RstreamTunnelReconciler) markReconciled(ctx context.Context, tunnel *tunnelsv1alpha1.RstreamTunnel, target resources.ResolvedTarget, deploymentReady bool) error {
 	names := resources.NamesFor(tunnel)
-	return patchTunnelStatus(ctx, r.Client, key, func(current *tunnelsv1alpha1.RstreamTunnel) {
-		current.Status.LastError = ""
+	return patchTunnelStatus(ctx, r.Client, tunnel, func(current *tunnelsv1alpha1.RstreamTunnel) {
+		tunnelReady := meta.FindStatusCondition(current.Status.Conditions, tunnelsv1alpha1.ConditionTunnelReady)
+		if tunnelReady != nil && tunnelReady.ObservedGeneration != current.Generation {
+			tunnelReady = nil
+		}
+		if tunnelReady == nil || (tunnelReady.Reason != tunnelsv1alpha1.ReasonTunnelRejected && tunnelReady.Reason != tunnelsv1alpha1.ReasonTunnelDisconnected) {
+			current.Status.LastError = ""
+		}
 		current.Status.AgentDeployment = names.Deployment
 		current.Status.Target = target.Address()
 		current.Status.RstreamName = resources.RstreamName(current)
@@ -304,17 +323,21 @@ func (r *RstreamTunnelReconciler) markReconciled(ctx context.Context, key types.
 		setCondition(&current.Status.Conditions, current.Generation, tunnelsv1alpha1.ConditionResolved, metav1.ConditionTrue, tunnelsv1alpha1.ReasonResolved, "Kubernetes target and rstream connection are resolved.")
 		if deploymentReady {
 			setCondition(&current.Status.Conditions, current.Generation, tunnelsv1alpha1.ConditionAgentReady, metav1.ConditionTrue, tunnelsv1alpha1.ReasonDeploymentAvailable, "Tunnel agent Deployment is available.")
-			if conditionStatus(current.Status.Conditions, tunnelsv1alpha1.ConditionTunnelReady) == metav1.ConditionTrue {
-				setReady(&current.Status.Conditions, current.Generation, metav1.ConditionTrue, tunnelsv1alpha1.ReasonReady, "Tunnel is ready.")
-			} else {
-				setReady(&current.Status.Conditions, current.Generation, metav1.ConditionFalse, tunnelsv1alpha1.ReasonWaitingForTunnel, "Waiting for the rstream tunnel to become ready.")
-			}
 		} else {
 			setCondition(&current.Status.Conditions, current.Generation, tunnelsv1alpha1.ConditionAgentReady, metav1.ConditionFalse, tunnelsv1alpha1.ReasonDeploymentPending, "Tunnel agent Deployment is not available yet.")
 			if conditionStatus(current.Status.Conditions, tunnelsv1alpha1.ConditionTunnelReady) == metav1.ConditionUnknown {
 				setCondition(&current.Status.Conditions, current.Generation, tunnelsv1alpha1.ConditionTunnelReady, metav1.ConditionFalse, tunnelsv1alpha1.ReasonTunnelConnecting, "Tunnel agent has not reported readiness yet.")
 			}
+		}
+		switch {
+		case tunnelReady != nil && tunnelReady.Reason == tunnelsv1alpha1.ReasonTunnelRejected:
+			setReady(&current.Status.Conditions, current.Generation, metav1.ConditionFalse, tunnelReady.Reason, tunnelReady.Message)
+		case !deploymentReady:
 			setReady(&current.Status.Conditions, current.Generation, metav1.ConditionFalse, tunnelsv1alpha1.ReasonWaitingForDeployment, "Waiting for the tunnel agent Deployment to become available.")
+		case tunnelReady != nil && tunnelReady.Status == metav1.ConditionTrue:
+			setReady(&current.Status.Conditions, current.Generation, metav1.ConditionTrue, tunnelsv1alpha1.ReasonReady, "Tunnel is ready.")
+		default:
+			setReady(&current.Status.Conditions, current.Generation, metav1.ConditionFalse, tunnelsv1alpha1.ReasonWaitingForTunnel, "Waiting for the rstream tunnel to become ready.")
 		}
 	})
 }
@@ -323,7 +346,7 @@ func (r *RstreamTunnelReconciler) finalize(ctx context.Context, tunnel *tunnelsv
 	if !controllerutil.ContainsFinalizer(tunnel, tunnelFinalizer) {
 		return nil
 	}
-	_ = patchTunnelStatus(ctx, r.Client, types.NamespacedName{Namespace: tunnel.Namespace, Name: tunnel.Name}, func(current *tunnelsv1alpha1.RstreamTunnel) {
+	_ = patchTunnelStatus(ctx, r.Client, tunnel, func(current *tunnelsv1alpha1.RstreamTunnel) {
 		setReady(&current.Status.Conditions, current.Generation, metav1.ConditionFalse, tunnelsv1alpha1.ReasonFinalizing, "Deleting managed tunnel resources.")
 	})
 	names := resources.NamesFor(tunnel)

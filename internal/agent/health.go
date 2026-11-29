@@ -62,9 +62,13 @@ func RunHealthServer(ctx context.Context, bindAddress string, state *HealthState
 		defer cancel()
 		err := server.Shutdown(shutdownCtx)
 		if err != nil {
-			return err
+			_ = server.Close()
 		}
-		return nil
+		serveErr := <-errCh
+		if errors.Is(serveErr, http.ErrServerClosed) {
+			serveErr = nil
+		}
+		return errors.Join(err, serveErr)
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil

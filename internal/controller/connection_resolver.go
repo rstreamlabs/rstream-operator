@@ -4,15 +4,50 @@ package controller
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"strings"
+	"time"
 
 	"github.com/rstreamlabs/rstream-go/controlplane"
 	tunnelsv1alpha1 "github.com/rstreamlabs/rstream-operator/api/v1alpha1"
+	"k8s.io/apimachinery/pkg/util/wait"
+	ctrl "sigs.k8s.io/controller-runtime"
 )
 
 const defaultAPIURL = "https://rstream.io"
+
+var errProjectLookupUnavailable = errors.New("project lookup temporarily unavailable")
+
+func projectLookupError(err error) error {
+	var response *controlplane.APIError
+	var certificate *tls.CertificateVerificationError
+	var network *net.OpError
+	var dns *net.DNSError
+	switch {
+	case errors.As(err, &response):
+		if response.StatusCode != http.StatusTooManyRequests && response.StatusCode != http.StatusRequestTimeout && response.StatusCode < 500 {
+			return err
+		}
+	case errors.As(err, &certificate):
+		return err
+	case errors.As(err, &network), errors.As(err, &dns), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+	default:
+		return err
+	}
+	return fmt.Errorf("%w: %w", errProjectLookupUnavailable, err)
+}
+
+func projectLookupResult(statusErr error) (ctrl.Result, error) {
+	if statusErr != nil {
+		return ctrl.Result{}, statusErr
+	}
+	return ctrl.Result{RequeueAfter: wait.Jitter(5*time.Second, 0.2)}, nil
+}
 
 type connectionResolution struct {
 	Engine             string
@@ -50,14 +85,14 @@ func (defaultConnectionResolver) Resolve(ctx context.Context, connection *tunnel
 	if endpoint := strings.TrimSpace(connection.Spec.ProjectEndpoint); endpoint != "" {
 		project, err := client.ResolveProjectByEndpoint(ctx, endpoint)
 		if err != nil {
-			return connectionResolution{}, fmt.Errorf("resolve project endpoint %q: %w", endpoint, err)
+			return connectionResolution{}, fmt.Errorf("resolve project endpoint %q: %w", endpoint, projectLookupError(err))
 		}
 		return resolutionFromProject(apiURL, connection.Spec.Region, project)
 	}
 	if projectID := strings.TrimSpace(connection.Spec.ProjectID); projectID != "" {
 		project, err := client.ResolveProjectByID(ctx, projectID)
 		if err != nil {
-			return connectionResolution{}, fmt.Errorf("resolve project ID %q: %w", projectID, err)
+			return connectionResolution{}, fmt.Errorf("resolve project ID %q: %w", projectID, projectLookupError(err))
 		}
 		return resolutionFromProject(apiURL, connection.Spec.Region, project)
 	}

@@ -4,8 +4,10 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,10 +40,14 @@ func (NoopReporter) Connecting(context.Context) (string, error) { return "", nil
 func (NoopReporter) Online(context.Context, OnlineStatus) error { return nil }
 func (NoopReporter) Disconnected(context.Context, error) error  { return nil }
 
+var errSuperseded = errors.New("tunnel configuration superseded")
+
 type KubernetesReporter struct {
-	client client.Client
-	key    types.NamespacedName
-	pod    string
+	uid        string
+	generation string
+	client     client.Client
+	key        types.NamespacedName
+	pod        string
 }
 
 func NewKubernetesReporter(c client.Client, cfg agentconfig.KubernetesConfig) Reporter {
@@ -59,7 +65,9 @@ func NewKubernetesReporter(c client.Client, cfg agentconfig.KubernetesConfig) Re
 		}
 	}
 	return &KubernetesReporter{
-		client: c,
+		client:     c,
+		uid:        os.Getenv("RSTREAM_TUNNEL_UID"),
+		generation: os.Getenv("RSTREAM_TUNNEL_GENERATION"),
 		key: types.NamespacedName{
 			Namespace: namespace,
 			Name:      cfg.TunnelName,
@@ -139,21 +147,29 @@ func (r *KubernetesReporter) Disconnected(ctx context.Context, err error) error 
 	if err != nil {
 		message = err.Error()
 	}
+	reason := tunnelsv1alpha1.ReasonTunnelDisconnected
+	readyReason := tunnelsv1alpha1.ReasonWaitingForTunnel
+	readyMessage := "Waiting for the rstream tunnel to reconnect."
+	if terminalEngineRejection(err) {
+		reason = tunnelsv1alpha1.ReasonTunnelRejected
+		readyReason = reason
+		readyMessage = "Engine rejected this tunnel. Update its configuration or credentials."
+	}
 	return r.patch(ctx, func(t *tunnelsv1alpha1.RstreamTunnel) {
 		t.Status.LastError = message
 		setCondition(&t.Status.Conditions, metav1.Condition{
 			Type:               tunnelsv1alpha1.ConditionTunnelReady,
 			Status:             metav1.ConditionFalse,
 			ObservedGeneration: t.Generation,
-			Reason:             tunnelsv1alpha1.ReasonTunnelDisconnected,
+			Reason:             reason,
 			Message:            message,
 		})
 		setCondition(&t.Status.Conditions, metav1.Condition{
 			Type:               tunnelsv1alpha1.ConditionReady,
 			Status:             metav1.ConditionFalse,
 			ObservedGeneration: t.Generation,
-			Reason:             tunnelsv1alpha1.ReasonWaitingForTunnel,
-			Message:            "Waiting for the rstream tunnel to reconnect.",
+			Reason:             readyReason,
+			Message:            readyMessage,
 		})
 	})
 }
@@ -166,6 +182,9 @@ func (r *KubernetesReporter) patch(ctx context.Context, mutate func(*tunnelsv1al
 		var tunnel tunnelsv1alpha1.RstreamTunnel
 		if err := r.client.Get(ctx, r.key, &tunnel); err != nil {
 			return err
+		}
+		if !tunnel.DeletionTimestamp.IsZero() || (r.uid != "" && string(tunnel.UID) != r.uid) || (r.generation != "" && strconv.FormatInt(tunnel.Generation, 10) != r.generation) {
+			return errSuperseded
 		}
 		before := tunnel.DeepCopy()
 		tunnel.Status.ObservedGeneration = tunnel.Generation

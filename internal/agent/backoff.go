@@ -19,9 +19,10 @@ func (b *backoff) Next() time.Duration {
 		return time.Second
 	}
 	current := b.next
-	b.next *= 2
-	if b.next > b.max {
+	if b.next >= b.max-b.next {
 		b.next = b.max
+	} else {
+		b.next *= 2
 	}
 	return current
 }

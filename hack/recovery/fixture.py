@@ -1,0 +1,72 @@
+"""Project lookup, authenticated HTTP origin and route probe for the Kind cluster."""
+import hashlib
+import hmac
+import http.client
+import http.server
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import ssl
+import sys
+import time
+from base64 import urlsafe_b64encode
+
+ENGINE = "abc12345.default.svc.cluster.local"
+ROUTE = "web.t." + ENGINE
+
+
+def write_credentials(directory):
+    secret = secrets.token_hex(32)
+    def encode(value):
+        return urlsafe_b64encode(value).rstrip(b"=")
+    header = encode(b'{"alg":"HS256","typ":"JWT"}')
+    payload = encode(json.dumps({"exp": int(time.time()) + 3600}).encode())
+    data = header + b"." + payload
+    (directory / "token").write_bytes(data + b"." + encode(hmac.digest(secret.encode(), data, hashlib.sha256)))
+    (directory / "signing").write_text(secret)
+    (directory / "origin").write_text(secrets.token_hex(32))
+
+
+class Fixture(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith("/api/projects/tunnels/"):
+            if self.headers.get("Authorization") != "Bearer " + os.environ["PROJECT_TOKEN"]:
+                return self.send_error(403)
+            if not Path("/tmp/online").exists():
+                return self.send_error(503)
+            body = json.dumps({"id": "fixture", "endpoint": "abc12345", "routing": "global",
+                               "domain": "default.svc.cluster.local", "enginePort": 443}).encode()
+        elif self.path == "/origin" and hmac.compare_digest(self.headers.get("X-Origin", ""), os.environ["ORIGIN"]):
+            body = b"kind origin"
+        else:
+            return self.send_error(401)
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+
+def probe(token, expected):
+    context = ssl.create_default_context(cafile="/trust/ca.pem")
+    with socket.create_connection((ENGINE, 443), timeout=4) as raw:
+        with context.wrap_socket(raw, server_hostname=ROUTE) as stream:
+            stream.sendall(f"GET /origin HTTP/1.1\r\nHost: {ROUTE}\r\nX-Origin: {token}\r\nConnection: close\r\n\r\n".encode())
+            response = http.client.HTTPResponse(stream)
+            response.begin()
+            body = response.read()
+            if response.status != expected or (expected == 200 and body != b"kind origin"):
+                raise ValueError(f"origin status {response.status}, expected {expected}")
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "credentials":
+        write_credentials(Path(sys.argv[2]))
+    elif sys.argv[1] == "probe":
+        probe("anonymous", 401)
+        probe(os.environ["ORIGIN"], 200)
+    else:
+        http.server.ThreadingHTTPServer(("", 8080), Fixture).serve_forever()

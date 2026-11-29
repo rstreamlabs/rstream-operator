@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rstreamlabs/rstream-go"
@@ -44,19 +45,56 @@ func (r *Runner) Run(ctx context.Context) error {
 		return err
 	}
 	backoff := newBackoff(initial, maximum)
+	sessionCtx, stopSessions := context.WithCancel(ctx)
+	var sessions sync.WaitGroup
+	defer func() { stopSessions(); sessions.Wait() }()
 	for {
 		if err := ctx.Err(); err != nil {
 			health.SetReady(false)
 			return nil
 		}
 		health.SetReady(false)
-		err := r.runOnce(ctx, reporter, health, logger)
-		if err == nil || errors.Is(err, context.Canceled) {
-			health.SetReady(false)
+		err := r.runOnce(sessionCtx, reporter, health, logger, &sessions, backoff.Reset)
+		health.SetReady(false)
+		if errors.Is(err, errSuperseded) {
+			stopSessions()
+			<-ctx.Done()
 			return nil
 		}
-		health.SetReady(false)
-		_ = reporter.Disconnected(ctx, err)
+		if ctx.Err() != nil || err == nil {
+			return nil
+		}
+		permanent := terminalEngineRejection(err)
+		for {
+			reportCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			reportErr := reporter.Disconnected(reportCtx, err)
+			cancel()
+			if errors.Is(reportErr, errSuperseded) {
+				stopSessions()
+				<-ctx.Done()
+				return nil
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
+			if reportErr == nil {
+				break
+			}
+			logger.Warn("Failed to record tunnel disconnection", "error", reportErr)
+			if !permanent {
+				break
+			}
+			select {
+			case <-time.After(backoff.Next()):
+			case <-ctx.Done():
+				return nil
+			}
+		}
+		if permanent {
+			logger.Error("Engine rejected tunnel; waiting for configuration or credentials to change", "error", err)
+			<-ctx.Done()
+			return nil
+		}
 		retryIn := backoff.Next()
 		logger.Warn("Tunnel disconnected; retrying", "error", err, "retry_in", retryIn.String())
 		select {
@@ -67,8 +105,25 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 }
 
-func (r *Runner) runOnce(ctx context.Context, reporter Reporter, health *HealthState, logger *slog.Logger) error {
-	confirmed, err := reporter.Connecting(ctx)
+func terminalEngineRejection(err error) bool {
+	var engineErr *rstream.EngineError
+	if !errors.As(err, &engineErr) || engineErr.Retryable() {
+		return false
+	}
+	// Older Engines reported an occupied stable address as an invalid request.
+	if engineErr.Code == rstream.EngineErrorCodeInvalidRequest {
+		switch strings.TrimSpace(engineErr.Message) {
+		case "Hostname is already in use.", "TCP port is already in use.", "Registered WebTTY server is already online.":
+			return false
+		}
+	}
+	return true
+}
+
+func (r *Runner) runOnce(ctx context.Context, reporter Reporter, health *HealthState, logger *slog.Logger, sessions *sync.WaitGroup, onOnline func()) error {
+	statusCtx, cancelStatus := context.WithTimeout(ctx, 10*time.Second)
+	confirmed, err := reporter.Connecting(statusCtx)
+	cancelStatus()
 	if err != nil {
 		return fmt.Errorf("read tunnel status: %w", err)
 	}
@@ -80,16 +135,27 @@ func (r *Runner) runOnce(ctx context.Context, reporter Reporter, health *HealthS
 	if err != nil {
 		return err
 	}
-	ctrl, err := client.Connect(ctx, nil)
+	defer func() {
+		if err := client.Close(); err != nil {
+			logger.Warn("Failed to close tunnel client", "error", err)
+		}
+	}()
+	setupCtx, cancelSetup := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelSetup()
+	ctrl, err := client.Connect(setupCtx, nil)
 	if err != nil {
 		return fmt.Errorf("connect control channel: %w", err)
 	}
 	defer ctrl.Close()
-	tunnel, err := openTunnel(ctx, ctrl, props, r.Config.Connection)
+	cancelSetup()
+	openCtx, cancelOpen := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelOpen()
+	tunnel, err := openTunnel(openCtx, ctrl, props, r.Config.Connection)
 	if err != nil {
 		return fmt.Errorf("create tunnel: %w", err)
 	}
 	defer tunnel.Close()
+	cancelOpen()
 	resolvedProps, err := tunnel.Properties()
 	if err != nil {
 		return fmt.Errorf("read tunnel properties: %w", err)
@@ -105,10 +171,15 @@ func (r *Runner) runOnce(ctx context.Context, reporter Reporter, health *HealthS
 		RstreamName:       stringPtrValue(resolvedProps.Name),
 		Target:            targetAddress(r.Config.Target),
 	}
-	if err := reporter.Online(ctx, online); err != nil {
+	statusCtx, cancelStatus = context.WithTimeout(ctx, 10*time.Second)
+	err = reporter.Online(statusCtx, online)
+	cancelStatus()
+	if err != nil {
 		return fmt.Errorf("record online tunnel: %w", err)
 	}
 	health.SetReady(true)
+	defer health.SetReady(false)
+	onOnline()
 	logger.Info("Tunnel online",
 		"tunnel_id", online.TunnelID,
 		"forwarding_address", online.ForwardingAddress,
@@ -116,12 +187,12 @@ func (r *Runner) runOnce(ctx context.Context, reporter Reporter, health *HealthS
 	)
 	if l, ok := tunnel.(net.Listener); ok {
 		return serveWithContext(ctx, l.Close, func() error {
-			return serveTCP(l, r.Config.Target, logger)
+			return serveTCP(ctx, l, r.Config.Target, logger, sessions)
 		})
 	}
 	if pl, ok := tunnel.(rstream.PacketListener); ok {
 		return serveWithContext(ctx, pl.Close, func() error {
-			return serveUDP(pl, r.Config.Target, logger)
+			return serveUDP(ctx, pl, r.Config.Target, logger, sessions)
 		})
 	}
 	return fmt.Errorf("tunnel does not implement net.Listener or rstream.PacketListener")
@@ -140,62 +211,74 @@ func serveWithContext(ctx context.Context, closeFn func() error, fn func() error
 	}
 }
 
-func serveTCP(listener net.Listener, target agentconfig.TargetConfig, logger *slog.Logger) error {
+func serveTCP(ctx context.Context, listener net.Listener, target agentconfig.TargetConfig, logger *slog.Logger, sessions *sync.WaitGroup) error {
 	for {
 		inbound, err := listener.Accept()
 		if err != nil {
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
-				time.Sleep(50 * time.Millisecond)
-				continue
+			var timeout net.Error
+			if errors.As(err, &timeout) && timeout.Timeout() {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(50 * time.Millisecond):
+					continue
+				}
 			}
 			return err
 		}
-		go proxyTCP(inbound, target, logger)
+		sessions.Go(func() { proxyTCP(ctx, inbound, target, logger) })
 	}
 }
 
-func proxyTCP(inbound net.Conn, target agentconfig.TargetConfig, logger *slog.Logger) {
+func proxyTCP(ctx context.Context, inbound net.Conn, target agentconfig.TargetConfig, logger *slog.Logger) {
 	defer inbound.Close()
 	dialer := net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	outbound, err := dialer.Dial("tcp", targetAddress(target))
+	outbound, err := dialer.DialContext(ctx, "tcp", targetAddress(target))
 	if err != nil {
 		logger.Debug("Failed to dial target", "error", err, "target", targetAddress(target))
 		return
 	}
 	defer outbound.Close()
+	stop := context.AfterFunc(ctx, func() { _ = inbound.Close(); _ = outbound.Close() })
+	defer stop()
 	done := make(chan struct{}, 2)
 	go func() { _, _ = io.Copy(outbound, inbound); done <- struct{}{} }()
 	go func() { _, _ = io.Copy(inbound, outbound); done <- struct{}{} }()
 	<-done
+	_ = inbound.Close()
+	_ = outbound.Close()
+	<-done
 }
 
-func serveUDP(listener rstream.PacketListener, target agentconfig.TargetConfig, logger *slog.Logger) error {
+func serveUDP(ctx context.Context, listener rstream.PacketListener, target agentconfig.TargetConfig, logger *slog.Logger, sessions *sync.WaitGroup) error {
 	for {
 		inbound, remote, err := listener.Accept()
 		if err != nil {
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
-				time.Sleep(50 * time.Millisecond)
-				continue
+			var timeout net.Error
+			if errors.As(err, &timeout) && timeout.Timeout() {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(50 * time.Millisecond):
+					continue
+				}
 			}
 			return err
 		}
-		go proxyUDP(inbound, remote, target, logger)
+		sessions.Go(func() { proxyUDP(ctx, inbound, remote, target, logger) })
 	}
 }
 
-func proxyUDP(inbound net.PacketConn, remote net.Addr, target agentconfig.TargetConfig, logger *slog.Logger) {
+func proxyUDP(ctx context.Context, inbound net.PacketConn, remote net.Addr, target agentconfig.TargetConfig, logger *slog.Logger) {
 	defer inbound.Close()
-	udpAddr, err := net.ResolveUDPAddr("udp", targetAddress(target))
-	if err != nil {
-		logger.Debug("Failed to resolve UDP target", "error", err, "target", targetAddress(target))
-		return
-	}
-	outbound, err := net.DialUDP("udp", nil, udpAddr)
+	outbound, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "udp", targetAddress(target))
 	if err != nil {
 		logger.Debug("Failed to dial UDP target", "error", err, "target", targetAddress(target))
 		return
 	}
 	defer outbound.Close()
+	stop := context.AfterFunc(ctx, func() { _ = inbound.Close(); _ = outbound.Close() })
+	defer stop()
 	done := make(chan struct{}, 2)
 	go func() {
 		buf := make([]byte, 65535)
@@ -223,6 +306,9 @@ func proxyUDP(inbound net.PacketConn, remote net.Addr, target agentconfig.Target
 		}
 		done <- struct{}{}
 	}()
+	<-done
+	_ = inbound.Close()
+	_ = outbound.Close()
 	<-done
 }
 

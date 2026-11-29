@@ -37,14 +37,10 @@ The agent may report `TunnelReady=True` before Kubernetes has marked
 the Deployment available. For a new tunnel, wait for `AgentReady=True`
 and then `Ready=True`.
 
-After fixing a temporary project lookup failure, update the connection
-to trigger reconciliation. An annotation works when the spec can stay
-the same.
-
-```sh
-kubectl -n rstream-demo annotate rstreamconnection default --overwrite \
-  "rstream.io/reconcile-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-```
+A temporary network error, an HTTP 429, or an unavailable project API sets
+`Ready=False` with reason `ProjectLookupUnavailable`. The controller retries
+the lookup automatically. Check the manager's connectivity to `apiURL` if this
+condition persists. For `InvalidSpec`, correct the connection or its credentials.
 
 ## Follow the agent
 

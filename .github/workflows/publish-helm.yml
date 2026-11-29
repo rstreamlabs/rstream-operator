@@ -20,8 +20,11 @@ jobs:
     name: Build chart and image candidate
     if: ${{ github.actor == vars.CI_ALLOWED_ACTOR }}
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.candidate.outputs.version }}
     steps:
       - name: Validate release tag
+        id: candidate
         shell: bash
         run: |
           set -euo pipefail
@@ -31,6 +34,7 @@ jobs:
             exit 1
           fi
           printf 'VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -80,3 +84,39 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 90
+  verify-runtime:
+    needs: build
+    name: Test retained chart and native image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-latest}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-candidate-${{ needs.build.outputs.version }}
+          path: candidate
+      - name: Test the exact OCI candidate with its packaged Helm chart
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          RSTREAM_OPERATOR_IMAGE: recovery-operator:candidate
+        run: |
+          set -euo pipefail
+          go install sigs.k8s.io/kind@v0.33.0
+          sudo apt-get update && sudo apt-get install -y skopeo
+          ./.github/scripts/restore-release-candidate.sh "$VERSION" "candidate/release-candidate-$VERSION.tar.gz"
+          path="out/release-candidate/$VERSION/rstream-operator-$VERSION"
+          skopeo --override-os linux --override-arch "$ARCH" copy "oci-archive:$path.oci.tar" "docker-daemon:$RSTREAM_OPERATOR_IMAGE"
+          test "$(docker image inspect -f '{{.Architecture}}' "$RSTREAM_OPERATOR_IMAGE")" = "$ARCH"
+          RSTREAM_OPERATOR_CHART="$path.tgz" bash hack/kind-recovery.sh

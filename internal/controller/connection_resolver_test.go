@@ -4,6 +4,11 @@ package controller
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
+	"github.com/rstreamlabs/rstream-go/controlplane"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -108,6 +113,31 @@ func TestDefaultConnectionResolverRejectsInvalidControlPlaneHeadersBeforeNetwork
 			_, err := (defaultConnectionResolver{}).Resolve(context.Background(), connection, "token", test.headers)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("Resolve() error = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestProjectLookupFailureClassification(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure error
+		retry   bool
+	}{
+		{"deadline", context.DeadlineExceeded, true},
+		{"connection ended", io.ErrUnexpectedEOF, true},
+		{"DNS", &net.DNSError{Err: "temporary", Name: "test", IsTemporary: true}, true},
+		{"invalid certificate", &tls.CertificateVerificationError{Err: errors.New("invalid certificate")}, false},
+		{"rate limited", &controlplane.APIError{StatusCode: 429}, true},
+		{"server unavailable", &controlplane.APIError{StatusCode: 503}, true},
+		{"forbidden", &controlplane.APIError{StatusCode: 403}, false},
+		{"missing project", &controlplane.APIError{StatusCode: 404}, false},
+		{"invalid settings", errors.New("invalid settings"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := projectLookupError(tc.failure)
+			if !errors.Is(err, tc.failure) || errors.Is(err, errProjectLookupUnavailable) != tc.retry {
+				t.Fatalf("unexpected classification: %v", err)
 			}
 		})
 	}
