@@ -1,0 +1,92 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata: {name: recovery-fixture-ca}
+spec:
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - operations: [CREATE]
+        apiGroups: [""]
+        apiVersions: [v1]
+        resources: [pods]
+    objectSelector:
+      matchLabels: {rstream.io/tunnel-name: web}
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: |
+          Object{spec: Object.spec{
+            volumes: [Object.spec.volumes{name: "fixture-ca", configMap: Object.spec.volumes.configMap{name: "fixture-ca"}}],
+            containers: [Object.spec.containers{name: "agent",
+              env: [Object.spec.containers.env{name: "SSL_CERT_FILE", value: "/fixture-ca/ca.pem"}],
+              volumeMounts: [Object.spec.containers.volumeMounts{name: "fixture-ca", mountPath: "/fixture-ca", readOnly: true}]
+            }]
+          }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata: {name: recovery-fixture-ca}
+spec: {policyName: recovery-fixture-ca}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: fixture, labels: {app: fixture}}
+spec:
+  containers:
+    - name: fixture
+      image: recovery-fixture:local
+      imagePullPolicy: Never
+      command: [python, /fixture/fixture.py, serve]
+      env:
+        - name: PROJECT_TOKEN
+          valueFrom: {secretKeyRef: {name: recovery, key: token}}
+        - name: ORIGIN
+          valueFrom: {secretKeyRef: {name: recovery, key: origin}}
+      volumeMounts:
+        - {name: fixture, mountPath: /fixture}
+        - {name: trust, mountPath: /trust}
+  volumes:
+    - name: fixture
+      configMap: {name: fixture}
+    - name: trust
+      configMap: {name: fixture-ca}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: fixture}
+spec:
+  selector: {app: fixture}
+  ports: [{name: http, port: 8080}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: abc12345}
+spec:
+  selector: {app: engine}
+  ports: [{name: tls, port: 443}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: engine}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: engine}}
+  template:
+    metadata: {labels: {app: engine}}
+    spec:
+      containers:
+        - name: engine
+          image: recovery-engine:local
+          imagePullPolicy: Never
+          args: [--config, /fixture/engine.yaml]
+          env:
+            - name: RSTREAM_ENGINE_AUTH__JWT__TOKEN_JWT_SECRET
+              valueFrom: {secretKeyRef: {name: recovery-engine, key: signing}}
+          volumeMounts:
+            - {name: fixture, mountPath: /fixture}
+            - {name: tls, mountPath: /tls}
+      volumes:
+        - name: fixture
+          configMap: {name: fixture}
+        - name: tls
+          secret: {secretName: recovery-engine}

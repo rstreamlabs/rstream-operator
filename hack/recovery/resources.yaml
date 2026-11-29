@@ -1,0 +1,16 @@
+apiVersion: tunnels.rstream.io/v1alpha1
+kind: RstreamConnection
+metadata: {name: default}
+spec:
+  projectID: fixture
+  apiURL: http://fixture.default.svc:8080
+  tokenSecretRef: {name: recovery, key: token}
+---
+apiVersion: tunnels.rstream.io/v1alpha1
+kind: RstreamTunnel
+metadata: {name: web}
+spec:
+  target: {service: {name: fixture, port: http}}
+  hostname: web.t.abc12345.default.svc.cluster.local
+  protocol: http
+  publish: true
