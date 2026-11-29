@@ -30,9 +30,14 @@ spec: {policyName: recovery-fixture-ca}
 ---
 apiVersion: v1
 kind: Pod
-metadata: {name: fixture, labels: {app: fixture}}
+metadata: {name: fixture, labels: {app: fixture}, annotations: {kubectl.kubernetes.io/default-container: fixture}}
 spec:
   containers:
+    - name: timeout
+      image: recovery-fixture:local
+      imagePullPolicy: Never
+      command: [python, -u, /fixture/fixture.py, timeout]
+      volumeMounts: [{name: fixture, mountPath: /fixture}]
     - name: fixture
       image: recovery-fixture:local
       imagePullPolicy: Never
@@ -62,7 +67,7 @@ apiVersion: v1
 kind: Service
 metadata: {name: abc12345}
 spec:
-  selector: {app: engine}
+  selector: {app: fixture}
   ports: [{name: tls, port: 443}]
 ---
 apiVersion: apps/v1

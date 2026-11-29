@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import socketserver
 import ssl
 import sys
 import time
@@ -50,6 +51,18 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class SilentHandshake(socketserver.BaseRequestHandler):
+    def handle(self):
+        # Accept the real ClientHello but leave the deadline with the agent.
+        if not self.request.recv(4096):
+            return
+        start = time.monotonic()
+        while self.request.recv(4096):
+            pass
+        if time.monotonic() - start >= 1:
+            print("client ended an unanswered handshake", flush=True)
+
+
 def probe(token, expected):
     context = ssl.create_default_context(cafile="/trust/ca.pem")
     with socket.create_connection((ENGINE, 443), timeout=4) as raw:
@@ -58,7 +71,7 @@ def probe(token, expected):
             response = http.client.HTTPResponse(stream)
             response.begin()
             body = response.read()
-            if response.status != expected or (expected == 200 and body != b"kind origin"):
+            if response.status not in expected or (response.status == 200 and body != b"kind origin"):
                 raise ValueError(f"origin status {response.status}, expected {expected}")
 
 
@@ -66,7 +79,19 @@ if __name__ == "__main__":
     if sys.argv[1] == "credentials":
         write_credentials(Path(sys.argv[2]))
     elif sys.argv[1] == "probe":
-        probe("anonymous", 401)
-        probe(os.environ["ORIGIN"], 200)
+        probe("anonymous", (401,))
+        probe(os.environ["ORIGIN"], (200,))
+    elif sys.argv[1] == "timeout":
+        with socketserver.ThreadingTCPServer(("", 443), SilentHandshake) as server:
+            server.serve_forever()
+    elif sys.argv[1] == "offline":
+        trust = ssl.create_default_context(cafile="/trust/ca.pem")
+        with socket.create_connection((ENGINE, 443), timeout=4) as raw:
+            with trust.wrap_socket(raw, server_hostname=ENGINE):
+                pass
+        try:
+            probe(os.environ["ORIGIN"], (404, 503))
+        except (ssl.SSLEOFError, ConnectionResetError, http.client.RemoteDisconnected):
+            pass
     else:
         http.server.ThreadingHTTPServer(("", 8080), Fixture).serve_forever()

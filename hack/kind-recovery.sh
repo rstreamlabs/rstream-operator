@@ -68,8 +68,8 @@ wait_for() {
     sleep 1
   done
 }
-attempted() { kubectl logs "$(pod)" | grep -F 'Tunnel disconnected; retrying' >/dev/null; }
-wait_for attempted
+agent_pod_exists() { [[ -n $(pod) ]]; }
+wait_for agent_pod_exists
 agent=$(pod)
 uid=$(kubectl get pod "$agent" -o jsonpath='{.metadata.uid}')
 assert_online() {
@@ -77,12 +77,34 @@ assert_online() {
   wait_for kubectl exec fixture -- python /fixture/fixture.py probe
   test "$(kubectl get pod "$agent" -o jsonpath='{.metadata.uid}/{.status.containerStatuses[0].restartCount}')" = "$uid/0"
 }
+timed_out() {
+  local count
+  count=$(kubectl logs "$agent" | grep -Ec 'Tunnel disconnected; retrying.*(context deadline exceeded|i/o timeout)' || true)
+  [[ $count -ge $1 ]] && kubectl logs fixture -c timeout | grep -F 'client ended an unanswered handshake' >/dev/null
+}
+select_engine() { kubectl patch service abc12345 --type=merge -p "{\"spec\":{\"selector\":{\"app\":\"$1\"}}}"; }
 for ((i=0;i<2;i++)); do
+  wait_for timed_out "$((i + 1))"
   kubectl scale deployment/engine --replicas=1
+  select_engine engine
   assert_online
+  select_engine fixture
   kubectl scale deployment/engine --replicas=0
   kubectl wait --for=condition=Ready=False rstreamtunnel/web --timeout=90s
 done
-kubectl delete rstreamtunnel/web --timeout=90s
+# Keep the isolated Pod object until kubelet has recorded the process exit.
+test -z "$(kubectl get pod "$agent" -o jsonpath='{.metadata.finalizers[*]}')"
+kubectl patch pod "$agent" --type=merge -p '{"metadata":{"finalizers":["tests.rstream.io/observe-exit"]}}'
+grace=$(kubectl get pod "$agent" -o jsonpath='{.spec.terminationGracePeriodSeconds}')
+kubectl delete rstreamtunnel/web --wait=false
+kubectl wait --for="jsonpath={.metadata.deletionTimestamp}" "pod/$agent" --timeout=45s
+kubectl wait --for="jsonpath={.status.containerStatuses[0].state.terminated.exitCode}=0" "pod/$agent" --timeout="$((grace + 5))s"
+kubectl patch pod "$agent" --type=json -p='[{"op":"test","path":"/metadata/finalizers/0","value":"tests.rstream.io/observe-exit"},{"op":"remove","path":"/metadata/finalizers/0"}]'
 kubectl wait --for=delete "pod/$agent" --timeout=90s
-echo "Project and authenticated route recovered without replacing the agent. Deletion completed during retry."
+kubectl wait --for=delete rstreamtunnel/web --timeout=30s
+kubectl scale deployment/engine --replicas=1
+kubectl rollout status deployment/engine --timeout=90s
+select_engine engine
+wait_for kubectl exec fixture -- python /fixture/fixture.py offline
+test -z "$(kubectl get pods -l rstream.io/tunnel-name=web -o name)"
+echo "The agent exited with code zero during retry and the deleted route stayed offline after Engine recovery."

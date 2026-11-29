@@ -101,4 +101,28 @@ func TestTunnelReconcileAgainstEnvtestAPI(t *testing.T) {
 	if updated.Status.Target != "web.demo.svc:8080" {
 		t.Fatalf("status target = %q", updated.Status.Target)
 	}
+
+	// Commit an independent agent status after the controller's read. The
+	// first optimistic patch must conflict with that persisted resourceVersion.
+	attempts := 0
+	err = patchTunnelStatus(ctx, k8sClient, &updated, func(current *tunnelsv1alpha1.RstreamTunnel) {
+		attempts++
+		if attempts == 1 {
+			agentView := current.DeepCopy()
+			agentView.Status.TunnelID = "established-session"
+			if err := k8sClient.Status().Update(ctx, agentView); err != nil {
+				t.Fatal(err)
+			}
+		}
+		current.Status.Target = "updated-controller-target"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := k8sClient.Get(ctx, key, &updated); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 2 || updated.Status.TunnelID != "established-session" || updated.Status.Target != "updated-controller-target" {
+		t.Fatalf("status writers did not converge after a conflict: attempts=%d, id=%q, target=%q", attempts, updated.Status.TunnelID, updated.Status.Target)
+	}
 }
