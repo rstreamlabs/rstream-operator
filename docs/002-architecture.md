@@ -15,6 +15,10 @@ Allow these paths when writing NetworkPolicies. The agent opens the
 Engine connection outbound. The target Service can remain a ClusterIP
 Service. For Engine transport selection, see the [API reference](003-api-reference.md#transport).
 
+On a TCP tunnel, a client can finish writing its request and continue reading
+until the target Service finishes sending its response. Stopping the agent
+closes active relay connections in both directions.
+
 ## Kubernetes resource ownership
 
 `RstreamConnection` and its credential Secrets live in the tunnel namespace.

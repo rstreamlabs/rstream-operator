@@ -6,14 +6,15 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"github.com/rstreamlabs/rstream-go/controlplane"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/rstreamlabs/rstream-go/controlplane"
 	tunnelsv1alpha1 "github.com/rstreamlabs/rstream-operator/api/v1alpha1"
 )
 
@@ -140,5 +141,36 @@ func TestProjectLookupFailureClassification(t *testing.T) {
 				t.Fatalf("unexpected classification: %v", err)
 			}
 		})
+	}
+}
+
+func TestProjectRetriesReleaseTheirHTTPConnections(t *testing.T) {
+	const attempts = 8
+	closed := make(chan struct{}, attempts)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "retry later", http.StatusServiceUnavailable)
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			closed <- struct{}{}
+		}
+	}
+	server.Start()
+	defer server.Close()
+	connection := &tunnelsv1alpha1.RstreamConnection{Spec: tunnelsv1alpha1.RstreamConnectionSpec{APIURL: server.URL, ProjectID: "demo"}}
+	for range attempts {
+		_, err := (defaultConnectionResolver{}).Resolve(t.Context(), connection, "token", nil)
+		if !errors.Is(err, errProjectLookupUnavailable) {
+			t.Fatal(err)
+		}
+	}
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	for n := range attempts {
+		select {
+		case <-closed:
+		case <-timer.C:
+			t.Fatalf("only %d of %d single-use connections closed after project retries", n, attempts)
+		}
 	}
 }

@@ -241,13 +241,24 @@ func proxyTCP(ctx context.Context, inbound net.Conn, target agentconfig.TargetCo
 	defer outbound.Close()
 	stop := context.AfterFunc(ctx, func() { _ = inbound.Close(); _ = outbound.Close() })
 	defer stop()
-	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(outbound, inbound); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(inbound, outbound); done <- struct{}{} }()
+	done := make(chan error, 2)
+	go func() { done <- copyAndCloseWrite(outbound, inbound) }()
+	go func() { done <- copyAndCloseWrite(inbound, outbound) }()
+	if err := <-done; err != nil {
+		_ = inbound.Close()
+		_ = outbound.Close()
+	}
 	<-done
-	_ = inbound.Close()
-	_ = outbound.Close()
-	<-done
+}
+
+func copyAndCloseWrite(dst, src net.Conn) error {
+	if _, err := io.Copy(dst, src); err != nil {
+		return err
+	}
+	if conn, ok := dst.(interface{ CloseWrite() error }); ok {
+		return conn.CloseWrite()
+	}
+	return dst.Close()
 }
 
 func serveUDP(ctx context.Context, listener rstream.PacketListener, target agentconfig.TargetConfig, logger *slog.Logger, sessions *sync.WaitGroup) error {

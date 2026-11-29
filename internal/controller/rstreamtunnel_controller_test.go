@@ -4,8 +4,8 @@ package controller
 
 import (
 	"context"
-	"k8s.io/apimachinery/pkg/api/meta"
-	"sigs.k8s.io/controller-runtime/pkg/client"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,12 +15,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -342,5 +344,36 @@ func TestReconcilePreservesRejectionAndIgnoresStaleAgentReadiness(t *testing.T) 
 	}
 	if obj.Status.LastError != "forbidden" {
 		t.Fatalf("stale controller overwrote current status: %+v", obj.Status)
+	}
+}
+
+func TestStaleFinalizationPreservesReplacement(t *testing.T) {
+	for _, deleting := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deleting=%t", deleting), func(t *testing.T) {
+			scheme := testScheme(t)
+			now := metav1.Now()
+			old := &tunnelsv1alpha1.RstreamTunnel{ObjectMeta: metav1.ObjectMeta{Namespace: "demo", Name: "web", UID: "original", Finalizers: []string{tunnelFinalizer}, DeletionTimestamp: &now}}
+			replacement := old.DeepCopy()
+			replacement.UID = "replacement"
+			if !deleting {
+				replacement.DeletionTimestamp = nil
+			}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(replacement).WithObjects(replacement).Build()
+			r := &RstreamTunnelReconciler{Client: c, Scheme: scheme}
+			var before, after tunnelsv1alpha1.RstreamTunnel
+			key := client.ObjectKeyFromObject(replacement)
+			if err := c.Get(t.Context(), key, &before); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.finalize(t.Context(), old); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Get(t.Context(), key, &after); err != nil {
+				t.Fatal(err)
+			}
+			if after.ResourceVersion != before.ResourceVersion || !slices.Contains(after.Finalizers, tunnelFinalizer) {
+				t.Fatalf("replacement changed: version %s -> %s, finalizers %v", before.ResourceVersion, after.ResourceVersion, after.Finalizers)
+			}
+		})
 	}
 }
