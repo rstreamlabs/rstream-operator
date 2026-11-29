@@ -222,3 +222,69 @@ func TestProxyTCPPreservesResponseAfterClientHalfClose(t *testing.T) {
 	}
 	<-done
 }
+
+type blockedDisconnectReporter struct {
+	NoopReporter
+	opens    int
+	writes   int
+	outcomes chan error
+}
+
+func (r *blockedDisconnectReporter) Connecting(context.Context) (string, error) {
+	r.opens++
+	return "", &rstream.EngineError{Code: rstream.EngineErrorCodeUnauthorized}
+}
+func (r *blockedDisconnectReporter) Disconnected(ctx context.Context, _ error) error {
+	r.writes++
+	if r.writes == 1 {
+		<-ctx.Done()
+		r.outcomes <- ctx.Err()
+		return ctx.Err()
+	}
+	r.outcomes <- nil
+	return nil
+}
+
+func TestPermanentRejectionSurvivesBlockedStatusWrite(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		name := "report deadline"
+		if stop {
+			name = "owner cancellation"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				reporter := &blockedDisconnectReporter{outcomes: make(chan error, 2)}
+				done := make(chan error, 1)
+				go func() { done <- (&Runner{Config: recoveryConfig(), Reporter: reporter}).Run(ctx) }()
+				synctest.Wait()
+				if stop {
+					cancel()
+					if err := <-reporter.outcomes; !errors.Is(err, context.Canceled) {
+						t.Fatal(err)
+					}
+				} else {
+					if err := <-reporter.outcomes; !errors.Is(err, context.DeadlineExceeded) {
+						t.Fatal(err)
+					}
+					if err := <-reporter.outcomes; err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(time.Minute)
+					cancel()
+				}
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+				want := 2
+				if stop {
+					want = 1
+				}
+				if reporter.opens != 1 || reporter.writes != want {
+					t.Fatalf("permanent refusal: opens=%d status writes=%d", reporter.opens, reporter.writes)
+				}
+			})
+		})
+	}
+}
