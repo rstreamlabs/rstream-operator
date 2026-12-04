@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.6.3](https://github.com/rstreamlabs/rstream-operator/compare/v0.6.2...v0.6.3) (2026-11-29)
+
+
+### Bug Fixes
+
+* build the operator with the Go HTTP security patch ([322eefe](https://github.com/rstreamlabs/rstream-operator/commit/322eefeb471576345bc84d60753c3960b478c42a))
+* preserve relay responses and isolate controller cleanup ([#40](https://github.com/rstreamlabs/rstream-operator/issues/40)) ([efa25a5](https://github.com/rstreamlabs/rstream-operator/commit/efa25a51a736172ff47dc05d02d0839e7180751f))
+* propagate DTLS v3.1.15 to the operator ([84c8f5d](https://github.com/rstreamlabs/rstream-operator/commit/84c8f5d52b54ecedead809ecff6129db4f7684d3))
+* recover from transient project and tunnel failures ([#39](https://github.com/rstreamlabs/rstream-operator/issues/39)) ([b5387ea](https://github.com/rstreamlabs/rstream-operator/commit/b5387eabf58a8505eea0848fdb0c8b18428d54ae))
+
 ## [0.6.2](https://github.com/rstreamlabs/rstream-operator/compare/v0.6.1...v0.6.2) (2026-11-06)
 
 
