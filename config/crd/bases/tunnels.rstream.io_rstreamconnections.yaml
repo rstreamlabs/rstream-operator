@@ -100,7 +100,7 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               engine:
-                description: Engine is the rstream engine address, for example engine.rstream.io:443.
+                description: Engine is the rstream engine address, for example engine.example.com:443.
                   Use this for self-hosted deployments without a Control plane.
                 minLength: 1
                 type: string

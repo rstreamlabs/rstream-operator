@@ -38,7 +38,7 @@ type RstreamConnectionSpec struct {
 	// +listMapKey=name
 	// +optional
 	ControlPlaneHeaders []ControlPlaneHeader `json:"controlPlaneHeaders,omitempty"`
-	// Engine is the rstream engine address, for example engine.rstream.io:443. Use this for self-hosted deployments without a Control plane.
+	// Engine is the rstream engine address, for example engine.example.com:443. Use this for self-hosted deployments without a Control plane.
 	// +kubebuilder:validation:MinLength=1
 	// +optional
 	Engine string `json:"engine,omitempty"`
