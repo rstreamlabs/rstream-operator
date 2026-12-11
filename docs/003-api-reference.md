@@ -77,7 +77,7 @@ Specify the Engine address directly for self-hosted deployments.
 
 ```yaml
 spec:
-  engine: engine.rstream.io:443
+  engine: engine.example.com:443
   tokenSecretRef:
     name: rstream-credentials
     key: token
@@ -87,7 +87,7 @@ spec:
 
 ```yaml
 spec:
-  engine: engine.rstream.io:443
+  engine: engine.example.com:443
   mtls:
     certSecretRef:
       name: rstream-agent-mtls
