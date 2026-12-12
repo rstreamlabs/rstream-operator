@@ -108,7 +108,7 @@ func TestReleasePromotionIsApprovedAndFinalizedLast(t *testing.T) {
 	}
 }
 
-func TestReleasePleaseCreatesTaggedDraft(t *testing.T) {
+func TestReleasePleaseDefersModuleTagUntilPromotion(t *testing.T) {
 	payload, err := os.ReadFile("release-please-config.json")
 	if err != nil {
 		t.Fatalf("read release-please config: %v", err)
@@ -123,7 +123,21 @@ func TestReleasePleaseCreatesTaggedDraft(t *testing.T) {
 		t.Fatalf("parse release-please config: %v", err)
 	}
 	root := config.Packages["."]
-	if !root.Draft || !root.ForceTagCreation {
-		t.Fatalf("release-please must create a tagged draft: %#v", root)
+	if !root.Draft || root.ForceTagCreation {
+		t.Fatalf("release-please must leave the Go module version untagged: %#v", root)
+	}
+	builder := readReleaseFile(t, ".github/workflows/publish-helm.yml")
+	if !strings.Contains(builder, "      - \"candidate-v*\"") || strings.Contains(builder, "      - \"v*\"") {
+		t.Fatal("only candidate tags should trigger an image build")
+	}
+	release := readReleaseFile(t, ".github/workflows/release-please.yml")
+	if !strings.Contains(release, "refs/tags/candidate-$RELEASE_TAG") {
+		t.Fatal("the candidate must use a separate tag")
+	}
+	promotion := readReleaseFile(t, ".github/workflows/promote-release.yml")
+	for _, check := range []string{"target_commitish", "ref: ${{ steps.release.outputs.sha }}", "branch=\"$SOURCE_TAG\"", "head_sha ==", "promote-module-tag.sh"} {
+		if !strings.Contains(promotion, check) {
+			t.Errorf("missing candidate binding: %s", check)
+		}
 	}
 }
