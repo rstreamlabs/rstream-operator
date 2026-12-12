@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.7.0](https://github.com/rstreamlabs/rstream-operator/compare/v0.6.3...v0.7.0) (2026-12-12)
+
+
+### Features
+
+* add published TCP tunnels ([e34adbd](https://github.com/rstreamlabs/rstream-operator/commit/e34adbdebd46b703abb544b154469b548341bb22))
+* add rstream operator ([39837e1](https://github.com/rstreamlabs/rstream-operator/commit/39837e144d5223f5ae6c845ef8316d30db99c9cc))
+* **edge:** release regional operator connections ([b0aace6](https://github.com/rstreamlabs/rstream-operator/commit/b0aace6c2acb2318038dea42aaddeb77ffa474b3))
+* **edge:** support regional operator connections ([5a675e6](https://github.com/rstreamlabs/rstream-operator/commit/5a675e602412f57841107d7950fd423be2645f9a))
+* expose automatic and reliable datagram transports ([54eb0a3](https://github.com/rstreamlabs/rstream-operator/commit/54eb0a32ad6f9b19cdaeea32512deb8b7bda3ad5))
+* **http:** configure tunnel CORS in operator resources ([#23](https://github.com/rstreamlabs/rstream-operator/issues/23)) ([057f7ab](https://github.com/rstreamlabs/rstream-operator/commit/057f7abdebfa7d33d1158e6e9de94c4e836afdf9))
+
+
+### Bug Fixes
+
+* adopt SDK address fallback and DNS family fixes ([2ef5c61](https://github.com/rstreamlabs/rstream-operator/commit/2ef5c61c56acfe9c4ab40eda297b6241c6974b03))
+* adopt SDK address fallback and DNS family fixes ([44cb5a7](https://github.com/rstreamlabs/rstream-operator/commit/44cb5a7b86e57d2d34cc136da1b484a96ff06f9b))
+* allocate reclaimable hostnames on the serving domain ([b3065b8](https://github.com/rstreamlabs/rstream-operator/commit/b3065b82861dd84da2c2e43c0c8f2eec799ce0f9))
+* build the operator and agent with patched Go networking libraries ([5d1f420](https://github.com/rstreamlabs/rstream-operator/commit/5d1f42079ac040656bff33144d50925844679fbb))
+* build the operator with the Go HTTP security patch ([322eefe](https://github.com/rstreamlabs/rstream-operator/commit/322eefeb471576345bc84d60753c3960b478c42a))
+* **build:** align Go toolchain and routing fixture ([70ce61f](https://github.com/rstreamlabs/rstream-operator/commit/70ce61fe5a3ec6964151d21f180e71a41129d8df))
+* **deps:** update rstream Go SDK to 1.17.1 ([aee7b3a](https://github.com/rstreamlabs/rstream-operator/commit/aee7b3ac3b44a9a411e1e6d9ab270c2d249e9fc6))
+* **deps:** update rstream Go SDK to 1.18.0 ([7855629](https://github.com/rstreamlabs/rstream-operator/commit/785562942daa37e601cc8e07c00341494bec61e3))
+* **operator:** preserve stable tunnel addresses through regional engines ([99ff848](https://github.com/rstreamlabs/rstream-operator/commit/99ff8480686d3177e24d69d1d70f3f6cdd150793))
+* **operator:** reuse the tunnel hostname assigned by the engine ([0487c60](https://github.com/rstreamlabs/rstream-operator/commit/0487c609ee66a1acd5b6ac3db2bf26386b8760b4))
+* **packaging:** publish Artifact Hub metadata ([b925b56](https://github.com/rstreamlabs/rstream-operator/commit/b925b56469affae17404c29192003adaa125c3a2))
+* **packaging:** publish Helm chart to OCI ([c484a9f](https://github.com/rstreamlabs/rstream-operator/commit/c484a9fdaaafabd4c0bc514fc17cb3efa167f317))
+* preserve relay responses and isolate controller cleanup ([#40](https://github.com/rstreamlabs/rstream-operator/issues/40)) ([efa25a5](https://github.com/rstreamlabs/rstream-operator/commit/efa25a51a736172ff47dc05d02d0839e7180751f))
+* propagate DTLS v3.1.15 to the operator ([84c8f5d](https://github.com/rstreamlabs/rstream-operator/commit/84c8f5d52b54ecedead809ecff6129db4f7684d3))
+* publish operator image for rstream platforms ([eaa2be7](https://github.com/rstreamlabs/rstream-operator/commit/eaa2be74a8edf40fbdd831d305e9bdc40ee45c5a))
+* recover from transient project and tunnel failures ([#39](https://github.com/rstreamlabs/rstream-operator/issues/39)) ([b5387ea](https://github.com/rstreamlabs/rstream-operator/commit/b5387eabf58a8505eea0848fdb0c8b18428d54ae))
+* **release:** find draft candidates through the release listing ([#27](https://github.com/rstreamlabs/rstream-operator/issues/27)) ([c10bdc3](https://github.com/rstreamlabs/rstream-operator/commit/c10bdc3f1b57dba12dcb52fb8b19e6cb53f111f4))
+
 ## [0.6.3](https://github.com/rstreamlabs/rstream-operator/compare/v0.6.2...v0.6.3) (2026-12-12)
 
 
