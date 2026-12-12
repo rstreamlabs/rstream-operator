@@ -48,4 +48,12 @@ uncommitted so release builds continue using the immutable module
 dependency in `go.mod`. See [the runtime fixture](hack/README.md) for the
 Kind and Engine test, including its explicit credential prerequisites.
 
+## Release candidates
+
+Release Please creates a draft and a `candidate-vX.Y.Z` tag. The candidate
+workflow builds the chart and image and exercises the retained artifacts.
+After qualification, select `vX.Y.Z` in the promotion workflow. Approval
+publishes the module tag at the verified candidate commit, followed by the
+image, chart and GitHub release.
+
 Use [Security](SECURITY.md) for vulnerability reports.
