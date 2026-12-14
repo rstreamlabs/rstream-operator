@@ -86,6 +86,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.release.outputs.sha }}
+          path: .candidate-source
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -98,7 +99,7 @@ jobs:
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: >-
-          ./.github/scripts/restore-release-candidate.sh
+          ./.candidate-source/.github/scripts/restore-release-candidate.sh
           "$VERSION" "candidate/release-candidate-${VERSION}.tar.gz"
       - name: Publish the approved Go module tag
         env:
@@ -133,14 +134,14 @@ jobs:
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: >-
-          ./.github/scripts/publish-docker-image.sh
+          ./.candidate-source/.github/scripts/publish-docker-image.sh
           "out/release-candidate/${VERSION}/rstream-operator-${VERSION}.oci.tar"
           docker.io/rstream/rstream-operator "$VERSION"
       - name: Publish and verify Helm chart
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: >-
-          ./.github/scripts/publish-helm-chart.sh
+          ./.candidate-source/.github/scripts/publish-helm-chart.sh
           "out/release-candidate/${VERSION}/rstream-operator-${VERSION}.tgz"
           oci://ghcr.io/rstreamlabs "$VERSION"
       - name: Publish GitHub release

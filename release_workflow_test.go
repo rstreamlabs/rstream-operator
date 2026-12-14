@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func readReleaseFile(t *testing.T, path string) string {
@@ -85,6 +87,55 @@ func TestReleaseCandidateDoesNotPublish(t *testing.T) {
 		if strings.Contains(workflow, forbidden) {
 			t.Errorf("candidate workflow contains publication behavior %q", forbidden)
 		}
+	}
+}
+
+func TestReleasePromotionKeepsPolicySeparateFromCandidate(t *testing.T) {
+	var workflow struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Uses string
+				With map[string]string
+				Run  string
+			}
+		}
+	}
+	body := readReleaseFile(t, ".github/workflows/promote-release.yml")
+	if err := yaml.Unmarshal([]byte(body), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	// A checkout at the workspace root can remove an earlier policy checkout.
+	paths := map[string]string{
+		"${{ github.event.repository.default_branch }}": ".promotion-policy",
+		"${{ steps.release.outputs.sha }}":              ".candidate-source",
+	}
+	scripts := map[string]string{
+		"select-release-by-tag.sh":     ".promotion-policy",
+		"promote-module-tag.sh":        ".promotion-policy",
+		"restore-release-candidate.sh": ".candidate-source",
+		"publish-docker-image.sh":      ".candidate-source",
+		"publish-helm-chart.sh":        ".candidate-source",
+	}
+	available := map[string]bool{}
+	for _, step := range workflow.Jobs["publish"].Steps {
+		if strings.HasPrefix(step.Uses, "actions/checkout@") {
+			path := step.With["path"]
+			if path == "" || paths[step.With["ref"]] != path || available[path] {
+				t.Fatalf("unexpected promotion checkout %q at %q", step.With["ref"], path)
+			}
+			available[path] = true
+		}
+		for script, path := range scripts {
+			if strings.Contains(step.Run, "./"+path+"/.github/scripts/"+script) {
+				if !available[path] {
+					t.Fatalf("%s runs before checkout of %s", script, path)
+				}
+				delete(scripts, script)
+			}
+		}
+	}
+	for script, path := range scripts {
+		t.Errorf("missing use of %s from %s", script, path)
 	}
 }
 
