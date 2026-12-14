@@ -94,6 +94,7 @@ func TestReleasePromotionKeepsPolicySeparateFromCandidate(t *testing.T) {
 	var workflow struct {
 		Jobs map[string]struct {
 			Steps []struct {
+				Env  map[string]string
 				Uses string
 				With map[string]string
 				Run  string
@@ -106,18 +107,30 @@ func TestReleasePromotionKeepsPolicySeparateFromCandidate(t *testing.T) {
 	}
 	// A checkout at the workspace root can remove an earlier policy checkout.
 	paths := map[string]string{
-		"${{ github.event.repository.default_branch }}": ".promotion-policy",
-		"${{ steps.release.outputs.sha }}":              ".candidate-source",
+		"${{ github.sha }}":                ".promotion-policy",
+		"${{ steps.release.outputs.sha }}": ".candidate-source",
 	}
 	scripts := map[string]string{
 		"select-release-by-tag.sh":     ".promotion-policy",
 		"promote-module-tag.sh":        ".promotion-policy",
-		"restore-release-candidate.sh": ".candidate-source",
+		"restore-release-candidate.sh": ".promotion-policy",
 		"publish-docker-image.sh":      ".candidate-source",
 		"publish-helm-chart.sh":        ".candidate-source",
 	}
 	available := map[string]bool{}
+	const tagToken = "${{ secrets.RELEASE_PLEASE_TOKEN }}"
+	if strings.Count(body, "secrets.RELEASE_PLEASE_TOKEN") != 1 {
+		t.Error("only the approved tag writer should use the release credential")
+	}
 	for _, step := range workflow.Jobs["publish"].Steps {
+		if step.Run == "./.promotion-policy/.github/scripts/promote-module-tag.sh" {
+			if _, pending := scripts["restore-release-candidate.sh"]; pending || available[".candidate-source"] {
+				t.Fatal("tagging must follow verification and precede the candidate checkout")
+			}
+			if step.Env["GH_TOKEN"] != tagToken {
+				t.Error("the approved tag writer must be able to tag a retained commit")
+			}
+		}
 		if strings.HasPrefix(step.Uses, "actions/checkout@") {
 			path := step.With["path"]
 			if path == "" || paths[step.With["ref"]] != path || available[path] {
@@ -144,6 +157,7 @@ func TestReleasePromotionIsApprovedAndFinalizedLast(t *testing.T) {
 	for _, required := range []string{
 		"workflow_dispatch:",
 		"environment: stable-release",
+		"github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
 		"Publish and verify operator image",
 		"Publish and verify Helm chart",
 		"Publish GitHub release",

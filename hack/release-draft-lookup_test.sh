@@ -30,8 +30,6 @@ LOOKUP=$(sed -n '/name: Find matching release candidate/,/name: Restore release 
 grep -F 'releases?per_page=100' <<<"$LOOKUP" >/dev/null
 # These are literal workflow expressions, not shell expansions in this test.
 # shellcheck disable=SC2016
-grep -F 'ref: ${{ github.event.repository.default_branch }}' "$WORKFLOW" >/dev/null
-# shellcheck disable=SC2016
 grep -F './.promotion-policy/.github/scripts/select-release-by-tag.sh "$RELEASE_TAG"' <<<"$LOOKUP" >/dev/null
 if grep -F 'releases/tags/' <<<"$LOOKUP" >/dev/null; then
   echo "Draft lookup must not use the published-only tag endpoint." >&2
