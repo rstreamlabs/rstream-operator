@@ -52,8 +52,9 @@ kubectl get -f tunnel.yaml
 ```
 
 Once `READY` is `True`, open the URL in `ADDRESS` to reach the Service.
-The sample HTTP server returns `hello from rstream Operator`. To withdraw
-the endpoint, delete the tunnel. The Service remains available inside the
+The [whoami server](https://hub.docker.com/r/rstream/whoami) returns JSON
+with `"method":"GET"` and `"path":"/"`. To withdraw the endpoint, delete
+the tunnel. The Service remains available inside the
 cluster.
 
 ```sh

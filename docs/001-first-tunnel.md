@@ -18,7 +18,9 @@ reports `AlreadyExists`, choose an unused name, repeat the create command
 with that name, and use it in each namespace field and command below.
 
 Save this manifest as `http-server.yaml`. It creates a Deployment and Service in the
-demo namespace. The server exposes only the fixed test response.
+demo namespace. The [whoami server](https://hub.docker.com/r/rstream/whoami)
+describes each request in JSON. Use test traffic and keep secrets out of
+the URL, including its query string.
 
 ```yaml
 apiVersion: apps/v1
@@ -39,14 +41,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: http-server
-          image: python:3.12-alpine
-          command:
-            - sh
-            - -ec
-            - |
-              mkdir -p /tmp/rstream-demo
-              printf 'hello from rstream Operator\n' > /tmp/rstream-demo/index.html
-              exec python -m http.server 8080 --bind 0.0.0.0 --directory /tmp/rstream-demo
+          image: rstream/whoami:1.0.0
           ports:
             - containerPort: 8080
               name: http
@@ -165,9 +160,9 @@ address="$(kubectl -n rstream-demo get rstreamtunnel web -o jsonpath='{.status.f
 curl --fail --show-error --include "$address"
 ```
 
-Expect HTTP 200 and the body `hello from rstream Operator`. This confirms
-that a request sent to the published address reaches the Service. Use [diagnostics](005-troubleshooting.md)
-if readiness or HTTP forwarding fails.
+Expect HTTP 200 and JSON with `"method":"GET"` and `"path":"/"`.
+The `host` field shows the authority received by the Service. Use
+[diagnostics](005-troubleshooting.md) if readiness or HTTP forwarding fails.
 
 For an existing application, create the connection and Secret in its
 namespace and set the target to its Service port. Decide whether the
