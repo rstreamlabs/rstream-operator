@@ -50,6 +50,11 @@ spec:
           ports:
             - containerPort: 8080
               name: http
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 2
 ---
 apiVersion: v1
 kind: Service
@@ -69,7 +74,7 @@ Apply the manifest and wait for the server to start.
 
 ```sh
 kubectl apply -f http-server.yaml
-kubectl -n rstream-demo rollout status deployment/http-server
+kubectl -n rstream-demo rollout status deployment/http-server --timeout=90s
 ```
 
 ## 2. Configure the connection
