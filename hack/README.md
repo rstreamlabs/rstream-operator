@@ -70,7 +70,7 @@ See [Troubleshooting](../docs/005-troubleshooting.md) for status and logs.
 
 ## Reviewed SDK transport graph
 
-The operator uses Go SDK v1.38.1. Review the SDK pin and the transport
+The operator uses Go SDK v1.40.0. Review the SDK pin and the transport
 dependencies together when upgrading.
 
 `TestReviewedTransportDependencyGraph` checks the selected module graph
