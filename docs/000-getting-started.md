@@ -18,6 +18,8 @@ boundary between the manager and each tenant’s tunnel agent.
 
 ## Install a stable release
 
+If the Operator is already installed, start with the
+[upgrade procedure](004-installation-reference.md#upgrade-or-remove-the-chart).
 Check which cluster your clients will use.
 
 ```sh
@@ -28,7 +30,7 @@ Once the context names the intended cluster, install a matching chart and
 image from [stable releases](https://github.com/rstreamlabs/rstream-operator/releases).
 
 ```sh
-OPERATOR_VERSION=0.6.2
+OPERATOR_VERSION=0.6.3
 helm upgrade --install rstream-operator oci://ghcr.io/rstreamlabs/rstream-operator \
   --version "$OPERATOR_VERSION" \
   --namespace rstream-system \
@@ -38,7 +40,7 @@ helm upgrade --install rstream-operator oci://ghcr.io/rstreamlabs/rstream-operat
 ```
 
 Helm pulls the chart from GitHub Container Registry. The manager and its
-agents use `docker.io/rstream/rstream-operator:0.6.2` with these settings. The
+agents use `docker.io/rstream/rstream-operator:0.6.3` with these settings. The
 chart's `--version` selects only the chart, so set the image tag explicitly.
 
 ## Verify the installation

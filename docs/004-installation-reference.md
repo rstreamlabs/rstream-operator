@@ -54,18 +54,75 @@ Operator. See [Architecture and credentials](002-architecture.md).
 
 ## Upgrade or remove the chart
 
-Review the [release notes](https://github.com/rstreamlabs/rstream-operator/releases),
-including CRD changes. Helm leaves existing CRDs in place during upgrade.
-Set `OPERATOR_VERSION` to the target release. Apply that release's CRDs
-before upgrading the manager if it includes schema changes.
+Changing the agent image replaces its Pod using the `Recreate` strategy.
+Expect a break in forwarding for each affected tunnel. Before you start,
+record the working revision from `helm history rstream-operator -n rstream-system`,
+the chart values you need to keep, and a successful request through each
+affected route.
+
+### Check the resource definitions
+
+Review the [release notes](https://github.com/rstreamlabs/rstream-operator/releases)
+and compare the target CRDs with the installed definitions. Helm leaves
+existing CRDs in place. If only descriptions or generator annotations
+changed, as between 0.6.2 and 0.6.3, skip the CRD update.
+
+For a required schema change, set `OPERATOR_VERSION` to the target release.
+Check compatibility with existing resources and the rollback version.
+Validate the change on the cluster before applying it.
 
 ```sh
 helm show crds oci://ghcr.io/rstreamlabs/rstream-operator --version "$OPERATOR_VERSION" \
   > rstream-operator-crds.yaml
-kubectl apply --server-side -f rstream-operator-crds.yaml
+kubectl apply --server-side --dry-run=server -f rstream-operator-crds.yaml
 ```
 
-Run the [install command](000-getting-started.md) with the target version.
+Stop on error. For a [field ownership conflict](https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts),
+agree on the update with the CRD owner. After a successful dry run,
+apply the reviewed definitions with `kubectl apply --server-side -f rstream-operator-crds.yaml`.
+
+### Verify the manager and agents
+
+Run the [install command](000-getting-started.md#install-a-stable-release)
+with the target chart and image version and your reviewed overrides.
+[Verify the manager rollout](000-getting-started.md#verify-the-installation).
+Helm can finish while an existing tunnel still runs its previous agent.
+
+For each affected tunnel, wait for the intended image **before** checking
+the Deployment rollout. This example uses the [sample tunnel](001-first-tunnel.md)
+and the chart's default image repository. Adjust `expected` for an
+[agent image override](#helm-values). Stop if any command fails or the
+Deployment name is empty.
+
+```sh
+expected="rstream/rstream-operator:$OPERATOR_VERSION"
+deployment=$(kubectl -n rstream-demo get rstreamtunnel web -o jsonpath='{.status.agentDeployment}')
+kubectl -n rstream-demo wait "deployment/$deployment" \
+  --for="jsonpath={.spec.template.spec.containers[0].image}=$expected" --timeout=180s
+kubectl -n rstream-demo rollout status "deployment/$deployment" --timeout=180s
+kubectl -n rstream-demo wait --for=condition=Ready rstreamtunnel/web --timeout=120s
+```
+
+Repeat the [request through the tunnel](001-first-tunnel.md#4-verify-http-forwarding).
+If a check fails or the response differs, [inspect the tunnel](005-troubleshooting.md)
+before continuing.
+
+### Roll back a release
+
+If the target fails and the previous release supports the installed CRDs,
+set `revision` to the recorded Helm revision number and run the following
+command. The CRDs stay in place.
+
+```sh
+helm rollback rstream-operator "$revision" -n rstream-system --wait --timeout 3m
+```
+
+Restore `OPERATOR_VERSION` to the previous version and repeat the
+[agent and route checks](#verify-the-manager-and-agents) with the previous
+image settings.
+
+### Remove the chart
+
 Delete the tunnels while the manager is still running before uninstalling
 the release.
 
