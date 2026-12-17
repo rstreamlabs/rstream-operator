@@ -47,6 +47,7 @@ kubectl create configmap fixture-ca --from-file="$fixture/ca.pem"
 kubectl create configmap fixture --from-file=hack/recovery/fixture.py --from-file=hack/recovery/engine.yaml
 kubectl apply -f hack/recovery/cluster.yaml
 kubectl wait --for=condition=Ready pod/fixture --timeout=90s
+kubectl exec fixture -- python /fixture/fixture.py check-outage
 kubectl apply -f hack/recovery/resources.yaml
 for resource in rstreamconnection/default rstreamtunnel/web; do
   kubectl wait --for='jsonpath={.status.conditions[?(@.type=="Ready")].reason}=ProjectLookupUnavailable' "$resource" --timeout=90s

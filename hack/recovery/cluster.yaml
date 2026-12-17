@@ -42,6 +42,9 @@ spec:
       image: recovery-fixture:local
       imagePullPolicy: Never
       command: [python, /fixture/fixture.py, serve]
+      readinessProbe:
+        tcpSocket: {port: 8080}
+        periodSeconds: 1
       env:
         - name: PROJECT_TOKEN
           valueFrom: {secretKeyRef: {name: recovery, key: token}}

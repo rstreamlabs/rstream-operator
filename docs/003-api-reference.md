@@ -305,7 +305,7 @@ tls:
 
 ```yaml
 agent:
-  image: rstream/rstream-operator:0.6.2
+  image: rstream/rstream-operator:0.6.3
   resources:
     requests:
       cpu: 50m

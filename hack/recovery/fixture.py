@@ -36,7 +36,12 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             if self.headers.get("Authorization") != "Bearer " + os.environ["PROJECT_TOKEN"]:
                 return self.send_error(403)
             if not Path("/tmp/online").exists():
-                return self.send_error(503)
+                # send_error emits HTML, which the SDK treats as an access gateway.
+                self.send_response(503)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"error":"project lookup unavailable"}')
+                return
             body = json.dumps({"id": "fixture", "endpoint": "abc12345", "routing": "global",
                                "domain": "default.svc.cluster.local", "enginePort": 443}).encode()
         elif self.path == "/origin" and hmac.compare_digest(self.headers.get("X-Origin", ""), os.environ["ORIGIN"]):
@@ -92,6 +97,18 @@ if __name__ == "__main__":
                 checked += 1
         if checked < 2:
             sys.exit(1)
+    elif sys.argv[1] == "check-outage":
+        conn = http.client.HTTPConnection("127.0.0.1", 8080, timeout=4)
+        try:
+            conn.request("GET", "/api/projects/tunnels/fixture",
+                         headers={"Authorization": "Bearer " + os.environ["PROJECT_TOKEN"]})
+            response = conn.getresponse()
+            if response.status != 503 or response.headers.get_content_type() != "application/json":
+                raise ValueError("expected a JSON 503 from the project fixture")
+            if not json.load(response).get("error"):
+                raise ValueError("missing project lookup error")
+        finally:
+            conn.close()
     elif sys.argv[1] == "probe":
         probe("anonymous", (401,))
         probe(os.environ["ORIGIN"], (200,))

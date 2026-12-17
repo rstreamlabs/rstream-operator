@@ -68,6 +68,15 @@ kind delete cluster --name "$KIND_CLUSTER" --kubeconfig "$KUBECONFIG"
 
 See [Troubleshooting](../docs/005-troubleshooting.md) for status and logs.
 
+## Check recovery from an outage
+
+The [Kind recovery test](kind-recovery.sh) uses a local Engine and generated
+credentials. Before creating the connection and tunnel, it waits for the
+project fixture to listen and checks that an authenticated lookup returns a
+JSON 503. An HTML response signals an access gateway to the SDK and would
+exercise a different failure. Both resources must report
+`ProjectLookupUnavailable` and recover when the API returns.
+
 ## Reviewed SDK transport graph
 
 The operator uses Go SDK v1.40.0. Review the SDK pin and the transport
