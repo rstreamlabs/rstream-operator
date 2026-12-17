@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.4](https://github.com/rstreamlabs/rstream-operator/compare/v0.6.3...v0.6.4) (2026-12-17)
+
+
+### Bug Fixes
+
+* **samples:** wait for the HTTP server before admitting traffic ([3c79a32](https://github.com/rstreamlabs/rstream-operator/commit/3c79a32cb028d7d96a0782b407586cb88763b02a))
+
 ## [0.6.3](https://github.com/rstreamlabs/rstream-operator/compare/v0.6.2...v0.6.3) (2026-12-12)
 
 
