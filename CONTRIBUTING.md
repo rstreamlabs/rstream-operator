@@ -56,4 +56,10 @@ After qualification, select `vX.Y.Z` in the promotion workflow. Approval
 publishes the module tag at the verified candidate commit, followed by the
 image, chart and GitHub release.
 
+For automated promotion, set the optional repository variable
+`RELEASE_DISPATCH_ACTOR` to the verified GitHub App login. Dispatch from
+the default branch and use the same login for a rerun. Keep
+`CI_ALLOWED_ACTOR` for the candidate and the `stable-release` review
+for publication.
+
 Use [Security](SECURITY.md) for vulnerability reports.

@@ -21,8 +21,12 @@ jobs:
   publish:
     name: Publish approved chart and image
     if: >-
-      github.actor == vars.CI_ALLOWED_ACTOR &&
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      github.triggering_actor == github.actor &&
+      (github.actor == vars.CI_ALLOWED_ACTOR ||
+       (github.event_name == 'workflow_dispatch' &&
+        vars.RELEASE_DISPATCH_ACTOR != '' &&
+        github.actor == vars.RELEASE_DISPATCH_ACTOR))
     environment: stable-release
     runs-on: ubuntu-latest
     steps:

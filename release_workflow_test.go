@@ -152,6 +152,21 @@ func TestReleasePromotionKeepsPolicySeparateFromCandidate(t *testing.T) {
 	}
 }
 
+func TestReleaseDispatchKeepsCandidateIdentity(t *testing.T) {
+	workflow := readReleaseFile(t, ".github/workflows/promote-release.yml")
+	for _, required := range []string{
+		"github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&",
+		"github.event_name == 'workflow_dispatch' &&",
+		"github.actor == vars.RELEASE_DISPATCH_ACTOR))",
+		"github.triggering_actor == github.actor",
+		"CI_ALLOWED_ACTOR: ${{ vars.CI_ALLOWED_ACTOR }}",
+	} {
+		if !strings.Contains(workflow, required) {
+			t.Errorf("promotion workflow is missing %q", required)
+		}
+	}
+}
+
 func TestReleasePromotionIsApprovedAndFinalizedLast(t *testing.T) {
 	workflow := readReleaseFile(t, ".github/workflows/promote-release.yml")
 	for _, required := range []string{
