@@ -16,6 +16,8 @@ import (
 // +kubebuilder:validation:XValidation:rule="self.protocol != 'tcp' || !has(self.hostname)",message="protocol tcp does not support hostname"
 // +kubebuilder:validation:XValidation:rule="self.protocol != 'tcp' || (!has(self.http) && !has(self.tls))",message="protocol tcp does not support HTTP or TLS settings"
 // +kubebuilder:validation:XValidation:rule="!has(self.http) || !has(self.http.cors) || (self.protocol == 'http' && (!has(self.publish) || self.publish))",message="CORS requires a published HTTP tunnel"
+// +kubebuilder:validation:XValidation:rule="!has(self.http) || !has(self.http.auth) || !has(self.http.auth.guest) || (self.protocol == 'http' && (!has(self.publish) || self.publish) && (!has(self.http.auth.rstream) || !self.http.auth.rstream) && (!has(self.tls) || ((!has(self.tls.mtls) || !self.tls.mtls) && (!has(self.tls.mode) || self.tls.mode != 'passthrough'))))",message="guests require published HTTP without rstream auth, mTLS or passthrough"
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.http) || !has(oldSelf.http.auth) || !has(oldSelf.http.auth.guest) || (has(self.http) && has(self.http.auth) && has(self.http.auth.guest))",message="delete the guest tunnel before removing protection"
 type RstreamTunnelSpec struct {
 	// ConnectionRef references the rstream connection settings in this namespace.
 	// Defaults to a RstreamConnection named default.
@@ -139,12 +141,39 @@ type HTTPCORSSpec struct {
 
 // HTTPAuthSpec configures HTTP edge authentication.
 type HTTPAuthSpec struct {
+	// Guest restricts visitors without an rstream account.
+	// +optional
+	Guest *HTTPGuestSpec `json:"guest,omitempty"`
 	// Token enables token authentication at the edge.
 	// +optional
 	Token *bool `json:"token,omitempty"`
 	// Rstream enables rstream account authentication at the edge.
 	// +optional
 	Rstream *bool `json:"rstream,omitempty"`
+}
+
+// HTTPGuestSpec selects one audience or a complete private policy.
+// +kubebuilder:validation:XValidation:rule="[has(self.emailDomains),has(self.googleWorkspace),has(self.githubOrg),has(self.microsoftTenant),has(self.policySecretRef)].filter(v,v).size() == 1",message="choose one guest audience"
+// +kubebuilder:validation:XValidation:rule="!has(self.policySecretRef) || !has(self.until)",message="put until inside the referenced policy"
+type HTTPGuestSpec struct {
+	// EmailDomains accepts codes for mailboxes at these exact domains.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=128
+	EmailDomains []string `json:"emailDomains,omitempty"`
+	// GoogleWorkspace requires this managed domain.
+	// +kubebuilder:validation:MinLength=1
+	GoogleWorkspace string `json:"googleWorkspace,omitempty"`
+	// GitHubOrg requires active membership in this organization.
+	// +kubebuilder:validation:MinLength=1
+	GitHubOrg string `json:"githubOrg,omitempty"`
+	// MicrosoftTenant requires membership in this Entra directory.
+	// +kubebuilder:validation:MinLength=1
+	MicrosoftTenant string `json:"microsoftTenant,omitempty"`
+	// Until is the optional RFC 3339 guest deadline.
+	// +kubebuilder:validation:Format=date-time
+	Until string `json:"until,omitempty"`
+	// PolicySecretRef projects a private YAML policy from the same namespace.
+	PolicySecretRef *SecretKeyRef `json:"policySecretRef,omitempty"`
 }
 
 // HTTPGateSpec configures HTTP browser challenge behavior.

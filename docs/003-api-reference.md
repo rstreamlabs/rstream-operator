@@ -251,11 +251,49 @@ http:
 | `version` | `http/1.1`, `h2c`, or `h3`. The default is `http/1.1`. |
 | `auth.token` | Enable token authentication for callers at the edge. |
 | `auth.rstream` | Enable rstream account authentication for callers at the edge. |
+| `auth.guest` | Allow visitors by email code, organization membership or shared password. |
 | `gate.challenge` | Enable the edge browser challenge. |
 | `cors` | Configure allowed browser origins and cross-origin requests. |
 
 The HTTP authentication settings apply to callers. Configure the agent's
 own Engine credentials on `RstreamConnection`.
+
+### Guest access
+
+Upgrade the CRD first, then the controller and agent together. Check
+`kubectl explain rstreamtunnel.spec.http.auth.guest` and use strict server
+validation. Start with a new tunnel and a dedicated connection whose token
+permits only the expected guest method and audience. This prevents a legacy
+controller that ignores the policy from creating an unrestricted tunnel.
+
+The [guest example](../config/samples/rstream_v1alpha1_guest.yaml) expects
+the `guest-preview` connection and the `preview-visitors` Secret in
+`rstream-demo`. Set its `policy.yaml` key to one YAML mapping, for example
+`emails: [reviewer@example.org]`. Create it from a local private file.
+
+```sh
+kubectl -n rstream-demo create secret generic preview-visitors --from-file=policy.yaml
+kubectl apply --validate=strict -f config/samples/rstream_v1alpha1_guest.yaml
+```
+
+The visitor enters a code sent to the permitted mailbox. For organization
+access, replace `policySecretRef` with one of `googleWorkspace`, `githubOrg`
+or `microsoftTenant`. For codes at exact domains use `emailDomains`.
+An optional `until` sets an RFC 3339 deadline. The Secret supports the same
+fields, a list of individual `emails` with optional `emailDomains`, or a
+single `password` string. Keep the whole policy in the Secret when using
+a reference. File references inside the Secret are rejected.
+
+Only published HTTP supports guests. Challenge can run first. Token auth
+adds an independent entry path. rstream auth, mTLS and passthrough conflict
+with guest access. The required annotation lets the controller detect a
+pruned guest field. A previous agent rejects the new startup flag.
+
+The agent reads a single projected key. Secret rotation replaces the Pod
+with the Recreate strategy, briefly interrupting service. A missing Secret
+or key withdraws the Deployment. Restore the key to resume. Delete the
+tunnel and wait for its Pod to stop before downgrading the controller or
+removing guest protection.
 
 ### HTTP CORS
 

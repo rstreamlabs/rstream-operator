@@ -155,6 +155,12 @@ func httpConfig(spec *tunnelsv1alpha1.HTTPSpec) *agentconfig.HTTPConfig {
 			Token:   spec.Auth.Token,
 			Rstream: spec.Auth.Rstream,
 		}
+		if g := spec.Auth.Guest; g != nil {
+			out.Auth.Guest = &agentconfig.GuestConfig{EmailDomains: g.EmailDomains, GoogleWorkspace: g.GoogleWorkspace, GitHubOrg: g.GitHubOrg, MicrosoftTenant: g.MicrosoftTenant, Until: g.Until}
+			if g.PolicySecretRef != nil {
+				out.Auth.Guest.PolicyFile = agentconfig.GuestPolicyPath
+			}
+		}
 	}
 	if spec.Gate != nil {
 		out.Gate = &agentconfig.HTTPGateConfig{Challenge: spec.Gate.Challenge}

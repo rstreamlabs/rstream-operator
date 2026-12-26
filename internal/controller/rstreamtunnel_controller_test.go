@@ -145,6 +145,75 @@ func TestTunnelReconcilerCreatesAgentResources(t *testing.T) {
 	if conditionStatus(updated.Status.Conditions, tunnelsv1alpha1.ConditionResolved) != metav1.ConditionTrue {
 		t.Fatalf("Resolved condition = %s, want True", conditionStatus(updated.Status.Conditions, tunnelsv1alpha1.ConditionResolved))
 	}
+	t.Run("guest rotation, withdrawal and recovery", func(t *testing.T) {
+		updated.Annotations = map[string]string{tunnelsv1alpha1.GuestRequiredAnnotation: "true"}
+		if _, err := reconciler.guestVersion(ctx, &updated); err == nil {
+			t.Fatal("pruned guest policy accepted")
+		}
+		if err := k8sClient.Get(ctx, req.NamespacedName, &updated); err != nil {
+			t.Fatal(err)
+		}
+		policy := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "policy", Namespace: "demo"}, Data: map[string][]byte{"access": []byte("emails: [a@example.org]")}}
+		if err := k8sClient.Create(ctx, policy); err != nil {
+			t.Fatal(err)
+		}
+		updated.Spec.HTTP.Auth = &tunnelsv1alpha1.HTTPAuthSpec{Guest: &tunnelsv1alpha1.HTTPGuestSpec{PolicySecretRef: &tunnelsv1alpha1.SecretKeyRef{Name: "policy", Key: "access"}}}
+		if err := k8sClient.Update(ctx, &updated); err != nil {
+			t.Fatal(err)
+		}
+		if got := reconciler.mapSecretToTunnels(ctx, policy); len(got) != 1 || got[0] != req {
+			t.Fatal("guest watch missing")
+		}
+		reconcile := func() {
+			t.Helper()
+			if _, err := reconciler.Reconcile(ctx, req); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check := func() string {
+			t.Helper()
+			if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(&dep), &dep); err != nil {
+				t.Fatal(err)
+			}
+			if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(&cm), &cm); err != nil {
+				t.Fatal(err)
+			}
+			pod := dep.Spec.Template.Spec
+			agent := pod.Containers[0]
+			m := agent.VolumeMounts[len(agent.VolumeMounts)-1]
+			v := pod.Volumes[len(pod.Volumes)-1]
+			if !slices.Contains(agent.Args, "--require-guest") || !m.ReadOnly || m.Name != "guest" || v.Projected == nil || v.Projected.Sources[0].Secret.Items[0].Key != "access" || dep.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
+				t.Fatal("unsafe guest projection")
+			}
+			if strings.Contains(fmt.Sprint(cm.Data, dep.Spec), "@example.org") {
+				t.Fatal("leaked guest values")
+			}
+			return dep.Spec.Template.Annotations[resources.AnnotationConfigHash]
+		}
+		reconcile()
+		hash := check()
+		policy.Data["access"] = []byte("emails: [b@example.org]")
+		if err := k8sClient.Update(ctx, policy); err != nil {
+			t.Fatal(err)
+		}
+		reconcile()
+		if check() == hash {
+			t.Fatal("rotation did not recreate Pod")
+		}
+		if err := k8sClient.Delete(ctx, policy); err != nil {
+			t.Fatal(err)
+		}
+		reconcile()
+		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(&dep), &dep); !apierrors.IsNotFound(err) && dep.DeletionTimestamp == nil {
+			t.Fatalf("left guest deployment running: %v", err)
+		}
+		policy.ResourceVersion = ""
+		if err := k8sClient.Create(ctx, policy); err != nil {
+			t.Fatal(err)
+		}
+		reconcile()
+		check()
+	})
 }
 
 func TestTunnelReconcilerMarksMissingSecret(t *testing.T) {

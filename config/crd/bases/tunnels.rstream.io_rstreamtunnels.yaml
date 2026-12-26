@@ -1160,6 +1160,59 @@ spec:
                   auth:
                     description: Auth configures edge authentication.
                     properties:
+                      guest:
+                        description: Guest restricts visitors without an rstream account.
+                        properties:
+                          emailDomains:
+                            description: EmailDomains accepts codes for mailboxes
+                              at these exact domains.
+                            items:
+                              type: string
+                            maxItems: 128
+                            minItems: 1
+                            type: array
+                          githubOrg:
+                            description: GitHubOrg requires active membership in this
+                              organization.
+                            minLength: 1
+                            type: string
+                          googleWorkspace:
+                            description: GoogleWorkspace requires this managed domain.
+                            minLength: 1
+                            type: string
+                          microsoftTenant:
+                            description: MicrosoftTenant requires membership in this
+                              Entra directory.
+                            minLength: 1
+                            type: string
+                          policySecretRef:
+                            description: PolicySecretRef projects a private YAML policy
+                              from the same namespace.
+                            properties:
+                              key:
+                                description: Key is the key within the Secret data
+                                  map.
+                                minLength: 1
+                                type: string
+                              name:
+                                description: Name is the Secret name.
+                                minLength: 1
+                                type: string
+                            required:
+                            - key
+                            - name
+                            type: object
+                          until:
+                            description: Until is the optional RFC 3339 guest deadline.
+                            format: date-time
+                            type: string
+                        type: object
+                        x-kubernetes-validations:
+                        - message: choose one guest audience
+                          rule: '[has(self.emailDomains),has(self.googleWorkspace),has(self.githubOrg),has(self.microsoftTenant),has(self.policySecretRef)].filter(v,v).size()
+                            == 1'
+                        - message: put until inside the referenced policy
+                          rule: '!has(self.policySecretRef) || !has(self.until)'
                       rstream:
                         description: Rstream enables rstream account authentication
                           at the edge.
@@ -1350,6 +1403,16 @@ spec:
             - message: CORS requires a published HTTP tunnel
               rule: '!has(self.http) || !has(self.http.cors) || (self.protocol ==
                 ''http'' && (!has(self.publish) || self.publish))'
+            - message: guests require published HTTP without rstream auth, mTLS or
+                passthrough
+              rule: '!has(self.http) || !has(self.http.auth) || !has(self.http.auth.guest)
+                || (self.protocol == ''http'' && (!has(self.publish) || self.publish)
+                && (!has(self.http.auth.rstream) || !self.http.auth.rstream) && (!has(self.tls)
+                || ((!has(self.tls.mtls) || !self.tls.mtls) && (!has(self.tls.mode)
+                || self.tls.mode != ''passthrough''))))'
+            - message: delete the guest tunnel before removing protection
+              rule: '!has(oldSelf.http) || !has(oldSelf.http.auth) || !has(oldSelf.http.auth.guest)
+                || (has(self.http) && has(self.http.auth) && has(self.http.auth.guest))'
           status:
             description: RstreamTunnelStatus defines the observed state of RstreamTunnel.
             properties:

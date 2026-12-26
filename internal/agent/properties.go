@@ -149,6 +149,16 @@ func TunnelProperties(cfg agentconfig.TunnelConfig, confirmedHostname string) (r
 			props.MTLSAuth = cfg.TLS.MTLS
 		}
 	}
+	if cfg.HTTP != nil && cfg.HTTP.Auth != nil && cfg.HTTP.Auth.Guest != nil {
+		g, err := guestPolicy(*cfg.HTTP.Auth.Guest)
+		if err != nil {
+			return rstream.TunnelProperties{}, err
+		}
+		props.Guest = g
+		if _, err := props.GuestMethod(); err != nil {
+			return rstream.TunnelProperties{}, err
+		}
+	}
 	return props, nil
 }
 

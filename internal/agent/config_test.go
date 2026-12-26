@@ -200,3 +200,26 @@ func TestTunnelPropertiesReuseConfirmedHostname(t *testing.T) {
 		})
 	}
 }
+
+func TestGuestPolicies(t *testing.T) {
+	guest := &agentconfig.GuestConfig{GitHubOrg: "demo"}
+	cfg := agentconfig.TunnelConfig{Name: "web", Protocol: "http", HTTP: &agentconfig.HTTPConfig{Auth: &agentconfig.HTTPAuthConfig{Guest: guest}}}
+	props, err := TunnelProperties(cfg, "")
+	if err != nil || props.Guest.GitHubOrg != "demo" {
+		t.Fatalf("direct guest failed: %v", err)
+	}
+	guest.PolicyFile = "/tmp/other"
+	if _, err := TunnelProperties(cfg, ""); err == nil {
+		t.Fatal("accepted custom policy path")
+	}
+	for _, policy := range []string{"emails: [a@example.org]", "password: " + strings.Repeat("abcdef", 4), "googleWorkspace: example.org", "githubOrg: demo", "microsoftTenant: 50ab88fc-3c88-483f-8339-b074f7593df0"} {
+		if _, err := decodeGuestPolicy(strings.NewReader(policy)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, invalid := range []string{"", "emails: []", "passwordFile: /etc/secret", "emails: [a@example.org]\npassword: null", "githubOrg: demo\ngithubOrg: team", "emails: [a@example.org]\n---\n{}", "password: secret", "emailDomains: ['*.example.org']", strings.Repeat("x", 65537)} {
+		if _, err := decodeGuestPolicy(strings.NewReader(invalid)); err != rstream.ErrGuestPolicy {
+			t.Fatal("failed to reject unsafe policy with a generic error")
+		}
+	}
+}

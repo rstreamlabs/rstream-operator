@@ -102,6 +102,22 @@ func TestTunnelReconcileAgainstEnvtestAPI(t *testing.T) {
 		t.Fatalf("status target = %q", updated.Status.Target)
 	}
 
+	// Admission must reject both an ambiguous audience and removing the gate on update.
+	guest := &tunnelsv1alpha1.HTTPGuestSpec{EmailDomains: []string{"example.org"}, GitHubOrg: "team"}
+	updated.Spec.HTTP.Auth = &tunnelsv1alpha1.HTTPAuthSpec{Guest: guest}
+	if err := k8sClient.Update(ctx, &updated); err == nil {
+		t.Fatal("mixed guest methods accepted")
+	}
+	guest.GitHubOrg = ""
+	if err := k8sClient.Update(ctx, &updated); err != nil {
+		t.Fatal(err)
+	}
+	unprotected := updated.DeepCopy()
+	unprotected.Spec.HTTP = nil
+	if err := k8sClient.Update(ctx, unprotected); err == nil {
+		t.Fatal("removed guest policy on update")
+	}
+
 	// Commit an independent agent status after the controller's read. The
 	// first optimistic patch must conflict with that persisted resourceVersion.
 	attempts := 0

@@ -80,9 +80,21 @@ type HTTPConfig struct {
 	Gate    *HTTPGateConfig  `yaml:"gate,omitempty"`
 }
 
+const GuestPolicyPath = "/etc/rstream-guest/policy.yaml"
+
+type GuestConfig struct {
+	EmailDomains    []string `yaml:"emailDomains,omitempty"`
+	GoogleWorkspace string   `yaml:"googleWorkspace,omitempty"`
+	GitHubOrg       string   `yaml:"githubOrg,omitempty"`
+	MicrosoftTenant string   `yaml:"microsoftTenant,omitempty"`
+	Until           string   `yaml:"until,omitempty"`
+	PolicyFile      string   `yaml:"policyFile,omitempty"`
+}
+
 type HTTPAuthConfig struct {
-	Token   *bool `yaml:"token,omitempty"`
-	Rstream *bool `yaml:"rstream,omitempty"`
+	Guest   *GuestConfig `yaml:"guest,omitempty"`
+	Token   *bool        `yaml:"token,omitempty"`
+	Rstream *bool        `yaml:"rstream,omitempty"`
 }
 
 type HTTPGateConfig struct {
