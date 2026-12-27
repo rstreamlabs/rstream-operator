@@ -31,6 +31,7 @@ resource.
 | Tunnel `Accepted=False`, `InvalidSpec` | Compare the tunnel settings with the [API rules](003-api-reference.md#rstreamtunnel). An API admission error can reject the resource before a condition is created. |
 | Tunnel `Accepted=False`, `ConnectionMissing` | Check the same-namespace connection and its status. Secret or lookup errors for the connection can surface under this reason. |
 | Tunnel `Resolved=False`, `ServiceMissing` | Check the target Service namespace, port name or number, and TCP or UDP protocol. This reason also covers incompatible or missing Service ports. |
+| Tunnel `Ready=False`, `TunnelRejected` | Check `status.lastError`. Engine error `2030` means that the agent and Engine use incompatible protocol versions. Install a compatible pair before retrying. For other rejections, check the tunnel settings and credentials. |
 | Tunnel `AgentReady=False` or `TunnelReady=False` | Check the Deployment and Pod events, then read agent logs. The agent becomes ready after the Engine accepts the tunnel. |
 
 The agent may report `TunnelReady=True` before Kubernetes has marked

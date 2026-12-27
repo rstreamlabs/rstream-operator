@@ -77,10 +77,18 @@ JSON 503. An HTML response signals an access gateway to the SDK and would
 exercise a different failure. Both resources must report
 `ProjectLookupUnavailable` and recover when the API returns.
 
+After each Engine outage the same agent Pod must serve the authenticated
+route again without restarting. A temporary disconnect allows retries.
+`TunnelRejected` ends the check immediately. For Engine error `2030`, verify
+that the pinned Engine CE image supports the agent SDK's protocol version.
+Use the published image digest for the supported platforms and rerun the test.
+
 ## Reviewed SDK transport graph
 
-The operator uses Go SDK v1.40.0. Review the SDK pin and the transport
-dependencies together when upgrading.
+Check the SDK version selected by [go.mod](../go.mod) with
+`GOWORK=off go list -m github.com/rstreamlabs/rstream-go`. Review the SDK,
+the transport dependencies and the Engine CE image in the Kind test together
+when upgrading.
 
 `TestReviewedTransportDependencyGraph` checks the selected module graph
 and linked test binary. The current reviewed versions are QUIC v0.60.0,

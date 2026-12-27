@@ -74,6 +74,7 @@ test-scripts:
 	hack/render-runtime-smoke-sample_test.sh
 	hack/runtime-smoke_preflight_test.sh
 	hack/release-draft-lookup_test.sh
+	python3 -B -m unittest discover -s hack/recovery
 
 .PHONY: build
 build: generate fmt vet

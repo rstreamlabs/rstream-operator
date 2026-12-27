@@ -74,7 +74,7 @@ wait_for agent_pod_exists
 agent=$(pod)
 uid=$(kubectl get pod "$agent" -o jsonpath='{.metadata.uid}')
 assert_online() {
-  kubectl wait --for=condition=Ready rstreamtunnel/web --timeout=120s
+  python3 hack/recovery/wait_ready.py
   wait_for kubectl exec fixture -- python /fixture/fixture.py probe
   test "$(kubectl get pod "$agent" -o jsonpath='{.metadata.uid}/{.status.containerStatuses[0].restartCount}')" = "$uid/0"
 }
