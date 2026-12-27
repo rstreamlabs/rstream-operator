@@ -34,7 +34,7 @@ load_image() {
 }
 load_image "$RSTREAM_OPERATOR_IMAGE" recovery-operator:local
 load_image python@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e recovery-fixture:local
-load_image rstream/rstream-engine-ce@sha256:aa4eb38c564ea9d7c457587271e2640fb9a5bf08c373795a7c2b470676ca703e recovery-engine:local
+load_image rstream/rstream-engine-ce@sha256:76367b1158600fcf6a26ce2d56bd82a197e98c5e0b3059bdfc778e4af714464b recovery-engine:local
 helm install operator "${RSTREAM_OPERATOR_CHART:-./charts/rstream-operator}" --namespace rstream-system --create-namespace \
   --set image.repository=recovery-operator --set image.tag=local --wait --timeout 2m
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 -subj '/CN=abc12345.default.svc.cluster.local' \
@@ -74,7 +74,7 @@ wait_for agent_pod_exists
 agent=$(pod)
 uid=$(kubectl get pod "$agent" -o jsonpath='{.metadata.uid}')
 assert_online() {
-  kubectl wait --for=condition=Ready rstreamtunnel/web --timeout=120s
+  python3 hack/recovery/wait_ready.py
   wait_for kubectl exec fixture -- python /fixture/fixture.py probe
   test "$(kubectl get pod "$agent" -o jsonpath='{.metadata.uid}/{.status.containerStatuses[0].restartCount}')" = "$uid/0"
 }

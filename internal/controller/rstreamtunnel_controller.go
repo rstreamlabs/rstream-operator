@@ -72,6 +72,16 @@ func (r *RstreamTunnelReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		}
 		return ctrl.Result{}, nil
 	}
+	guestVersion, err := r.guestVersion(ctx, &tunnel)
+	if err != nil {
+		if errors.Is(err, errDependencyRead) {
+			return ctrl.Result{}, err
+		}
+		if err := r.withdrawGuest(ctx, &tunnel); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{}, r.markTunnelBlocked(ctx, &tunnel, tunnelsv1alpha1.ReasonInvalidSpec, err.Error())
+	}
 	if err := validateTunnelSpec(&tunnel); err != nil {
 		return ctrl.Result{}, r.markTunnelBlocked(ctx, &tunnel, tunnelsv1alpha1.ReasonInvalidSpec, err.Error())
 	}
@@ -106,6 +116,9 @@ func (r *RstreamTunnelReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		ConfigYAML:             configYAML,
 		SecretResourceVersions: resolvedConnection.SecretResourceVersions,
 		Scheme:                 r.Scheme,
+	}
+	if guestVersion != "" {
+		opts.SecretResourceVersions = append(opts.SecretResourceVersions, guestVersion)
 	}
 	if err := r.applyChildren(ctx, &tunnel, resolvedConnection.Connection, opts); err != nil {
 		return ctrl.Result{}, err
@@ -425,16 +438,15 @@ func (r *RstreamTunnelReconciler) mapSecretToTunnels(ctx context.Context, obj cl
 			referencedConnections[connection.Name] = struct{}{}
 		}
 	}
-	if len(referencedConnections) == 0 {
-		return nil
-	}
 	var tunnels tunnelsv1alpha1.RstreamTunnelList
 	if err := r.List(ctx, &tunnels, client.InNamespace(obj.GetNamespace())); err != nil {
 		return nil
 	}
 	requests := make([]reconcile.Request, 0)
 	for _, tunnel := range tunnels.Items {
-		if _, ok := referencedConnections[connectionName(&tunnel)]; ok {
+		g := tunnel.Spec.GuestAccess()
+		policy := g != nil && g.PolicySecretRef != nil && g.PolicySecretRef.Name == obj.GetName()
+		if _, ok := referencedConnections[connectionName(&tunnel)]; ok || policy {
 			requests = append(requests, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: tunnel.Namespace, Name: tunnel.Name}})
 		}
 	}

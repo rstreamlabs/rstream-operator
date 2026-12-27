@@ -251,11 +251,64 @@ http:
 | `version` | `http/1.1`, `h2c`, or `h3`. The default is `http/1.1`. |
 | `auth.token` | Enable token authentication for callers at the edge. |
 | `auth.rstream` | Enable rstream account authentication for callers at the edge. |
+| `auth.guest` | Allow visitors by email code, organization membership or shared password. |
 | `gate.challenge` | Enable the edge browser challenge. |
 | `cors` | Configure allowed browser origins and cross-origin requests. |
 
 The HTTP authentication settings apply to callers. Configure the agent's
 own Engine credentials on `RstreamConnection`.
+
+### Guest access
+
+Choose a Pro or Enterprise project in the guest access pilot. The project
+must permit public access and the selected guest method. A project that
+requires authentication rejects guest links even with `auth.token` enabled.
+Community Edition and FIPS deployments do not support guest access.
+
+Install the updated CRD first, then upgrade the controller and agent together.
+Check `kubectl explain rstreamtunnel.spec.http.auth.guest` before creating
+a new tunnel. Keep the `tunnels.rstream.io/require-guest` annotation from the
+[example](../config/samples/rstream_v1alpha1_guest.yaml) and use strict
+validation. Use a dedicated connection whose token permits only the intended
+guest method and audience.
+
+The example expects a `guest-preview` connection and an `http-server` Service
+with a port named `http` in `rstream-demo`. Save `emails: [reviewer@example.org]`
+in a private `policy.yaml` file after replacing the address with the reviewer's
+mailbox. Create the Secret in the same namespace as the tunnel.
+
+```sh
+kubectl -n rstream-demo create secret generic preview-visitors --from-file=policy.yaml
+kubectl apply --validate=strict -f config/samples/rstream_v1alpha1_guest.yaml
+kubectl -n rstream-demo wait --for=condition=Ready rstreamtunnel/preview --timeout=120s
+kubectl -n rstream-demo get rstreamtunnel preview -o jsonpath='{.status.forwardingAddress}'
+```
+
+Open the address in a new browser session and enter the code sent to the
+reviewer's mailbox. To change the audience, choose one method.
+
+| Method | Fields in the Secret |
+| --- | --- |
+| Email code | `emails`, `emailDomains` or both. Domains match exactly. |
+| Organization sign-in | One of `googleWorkspace` (managed domain), `githubOrg` (organization login) or `microsoftTenant` (Entra tenant ID). |
+| Shared password | `password` with a single string value. |
+
+Put the entire policy in the Secret, including any optional RFC 3339 `until`
+deadline. File references are unsupported. For a domain or organization,
+you can replace `policySecretRef` with the corresponding field and optional
+deadline directly under `auth.guest`. Keep individual mailboxes and passwords
+in a Secret.
+
+Set `gate.challenge` to check browsers before sign-in. Set `auth.token` to
+allow a script to access the same URL with a valid tunnel token, independently
+of guest sign-in and its deadline. A rejected token fails the request even
+with a valid guest session. Guest access cannot be combined with `auth.rstream`,
+mTLS or TLS passthrough.
+
+Replacing the Secret briefly interrupts access while the Pod is replaced.
+A missing Secret or key takes the tunnel offline. Restore the key to resume.
+Before downgrading or removing guest protection, delete the tunnel and wait
+for its Pod to stop.
 
 ### HTTP CORS
 

@@ -31,21 +31,25 @@ func init() {
 func main() {
 	var configPath string
 	var healthBindAddress string
+	requireGuest := flag.Bool("require-guest", false, "Refuse to start without a guest policy")
 	flag.StringVar(&configPath, "config", "/etc/rstream-agent/config.yaml", "Path to the agent configuration file")
 	flag.StringVar(&healthBindAddress, "health-bind-address", ":8081", "The address the health endpoint binds to")
 	flag.Parse()
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
-	if err := run(configPath, healthBindAddress, logger); err != nil {
+	if err := run(configPath, healthBindAddress, logger, *requireGuest); err != nil {
 		logger.Error("Agent failed", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(configPath, healthBindAddress string, logger *slog.Logger) error {
+func run(configPath, healthBindAddress string, logger *slog.Logger, requireGuest bool) error {
 	cfg, err := agent.LoadConfig(configPath)
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
+	}
+	if requireGuest && (cfg.Tunnel.HTTP == nil || cfg.Tunnel.HTTP.Auth == nil || cfg.Tunnel.HTTP.Auth.Guest == nil) {
+		return fmt.Errorf("guest policy required")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

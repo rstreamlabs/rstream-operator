@@ -59,7 +59,9 @@ func ApplyDeployment(dep *appsv1.Deployment, tunnel *tunnelsv1alpha1.RstreamTunn
 	}
 	if tunnel.Spec.Agent != nil {
 		for k, v := range tunnel.Spec.Agent.PodAnnotations {
-			annotations[k] = v
+			if k != AnnotationConfigHash {
+				annotations[k] = v
+			}
 		}
 	}
 	dep.Name = names.Deployment
@@ -113,6 +115,17 @@ func ApplyDeployment(dep *appsv1.Deployment, tunnel *tunnelsv1alpha1.RstreamTunn
 			},
 		}},
 		Volumes: agentVolumes(names, connection),
+	}
+	if guest := tunnel.Spec.GuestAccess(); guest != nil {
+		pod := &dep.Spec.Template.Spec
+		container := &pod.Containers[0]
+		container.Args = append(container.Args, "--require-guest")
+		if ref := guest.PolicySecretRef; ref != nil {
+			pod.Volumes = append(pod.Volumes, corev1.Volume{Name: "guest", VolumeSource: corev1.VolumeSource{
+				Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{secretProjection(*ref, "policy.yaml")}},
+			}})
+			container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{Name: "guest", MountPath: "/etc/rstream-guest", ReadOnly: true})
+		}
 	}
 	if tunnel.Spec.Agent != nil {
 		dep.Spec.Template.Spec.NodeSelector = tunnel.Spec.Agent.NodeSelector

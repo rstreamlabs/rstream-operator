@@ -27,6 +27,7 @@ chart installation, follow [Install the Operator](docs/000-getting-started.md).
 | --- | --- |
 | Git, Make, and a POSIX shell | Source checkout and the repository build and tool targets. |
 | C compiler | Supported race-detector runs. |
+| Python 3 | Recovery checks in `make test` and the local Kind fixture. |
 | Helm | Chart rendering and lint. |
 | kubectl, Docker, and Kind | The opt-in runtime fixture. |
 

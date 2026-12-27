@@ -1,0 +1,24 @@
+# See LICENSE file in the project root for license information.
+
+apiVersion: tunnels.rstream.io/v1alpha1
+kind: RstreamTunnel
+metadata:
+  name: preview
+  namespace: rstream-demo
+  annotations:
+    tunnels.rstream.io/require-guest: "true"
+spec:
+  connectionRef:
+    name: guest-preview
+  target:
+    service:
+      name: http-server
+      port: http
+  publish: true
+  protocol: http
+  http:
+    auth:
+      guest:
+        policySecretRef:
+          name: preview-visitors
+          key: policy.yaml
