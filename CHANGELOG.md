@@ -2,16 +2,18 @@
 
 ## [0.7.0](https://github.com/rstreamlabs/rstream-operator/compare/v0.6.3...v0.7.0) (2026-12-28)
 
+### Guest access
 
-### Features
+* Projects in the guest access pilot can restrict a published HTTP tunnel to invited visitors. Set `spec.http.auth.guest` to an email domain or organization, or reference a Kubernetes Secret for individual addresses or a shared password. [Guest access](https://github.com/rstreamlabs/rstream-operator/blob/main/docs/003-api-reference.md#guest-access)
+* Replacing the policy Secret restarts the agent Pod. A missing Secret or key takes the tunnel offline until you restore it.
 
-* **tunnels:** project private guest policies and withdraw missing shares ([d0dc551](https://github.com/rstreamlabs/rstream-operator/commit/d0dc5517be9ed4f0ee595c19ff588dbfc1175a8b))
-* **tunnels:** project private guest policies and withdraw missing shares ([6d8bb0e](https://github.com/rstreamlabs/rstream-operator/commit/6d8bb0e4f57af106b46d0887108fca744e710b0d))
+### Upgrade
 
+* Upgrade self-hosted Engines to a version that supports protocol 1.4.8 before updating agents, including those for private tunnels. Apply the updated CRD before upgrading the controller and agent together. Helm leaves existing CRDs in place.
 
-### Bug Fixes
+### Samples
 
-* **samples:** wait for the HTTP server before admitting traffic ([3c79a32](https://github.com/rstreamlabs/rstream-operator/commit/3c79a32cb028d7d96a0782b407586cb88763b02a))
+* The HTTP server example waits for the server to accept requests before routing traffic to the Pod.
 
 ## [0.6.3](https://github.com/rstreamlabs/rstream-operator/compare/v0.6.2...v0.6.3) (2026-12-12)
 
