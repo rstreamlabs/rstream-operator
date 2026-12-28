@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.7.0](https://github.com/rstreamlabs/rstream-operator/compare/v0.6.3...v0.7.0) (2026-12-28)
+
+
+### Features
+
+* **tunnels:** project private guest policies and withdraw missing shares ([d0dc551](https://github.com/rstreamlabs/rstream-operator/commit/d0dc5517be9ed4f0ee595c19ff588dbfc1175a8b))
+* **tunnels:** project private guest policies and withdraw missing shares ([6d8bb0e](https://github.com/rstreamlabs/rstream-operator/commit/6d8bb0e4f57af106b46d0887108fca744e710b0d))
+
+
+### Bug Fixes
+
+* **samples:** wait for the HTTP server before admitting traffic ([3c79a32](https://github.com/rstreamlabs/rstream-operator/commit/3c79a32cb028d7d96a0782b407586cb88763b02a))
+
 ## [0.6.3](https://github.com/rstreamlabs/rstream-operator/compare/v0.6.2...v0.6.3) (2026-12-12)
 
 
