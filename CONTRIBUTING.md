@@ -36,8 +36,16 @@ make test
 make helm-lint
 ```
 
-`make test` installs versioned tools and envtest assets under `bin/`.
-It synchronizes the Helm CRD copies, runs formatting, vetting, and shell
+`make test` installs missing tools and envtest assets under `bin/`.
+To prepare a persistent runner once, export `LOCALBIN` in its environment
+and run `make prepare-tools`. Use the same writable, absolute directory
+for subsequent builds on that runner. Keep it separate from untrusted jobs.
+
+Make reuses tools matching the package and version in the Makefile.
+If you set `CONTROLLER_GEN`, `KUSTOMIZE` or `ENVTEST` to a different
+executable, you manage it yourself.
+
+`make test` synchronizes the Helm CRD copies, runs formatting, vetting, and shell
 tests, and starts local envtest processes for controller tests.
 Run `make generate helm-crds` to regenerate API and chart files on their
 own. Review generated CRDs with their Helm copies. Tests should cover

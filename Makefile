@@ -12,7 +12,7 @@ DOCKER_BUILD_FLAGS ?=
 
 LOCALBIN ?= $(shell pwd)/bin
 $(LOCALBIN):
-	mkdir -p $(LOCALBIN)
+	mkdir -p "$(LOCALBIN)"
 
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 KUSTOMIZE ?= $(LOCALBIN)/kustomize
@@ -26,20 +26,38 @@ ENVTEST_K8S_VERSION ?= 1.37
 .PHONY: all
 all: generate manifests helm-crds test
 
+.PHONY: FORCE
+FORCE:
+
+# Only manage the default paths. Callers own explicit tool overrides.
+# A sibling install changes the directory mtime, not the installed version.
+define ensure-tool
+	@if [[ "$(abspath $(1))" != "$(abspath $(LOCALBIN)/$(2))" ]]; then \
+		test -x "$(1)" || { echo "Missing executable $(1)" >&2; exit 1; }; \
+	elif [[ ! -x "$(1)" ]] || ! go version -m "$(1)" 2>/dev/null | awk -v pkg="$(3)" -v ver="$(4)" \
+		'$$1 == "path" { path = $$2 } $$1 == "mod" { version = $$3 } END { exit !(path == pkg && version == ver) }'; then \
+		GOBIN="$(abspath $(LOCALBIN))" go install "$(3)@$(4)"; \
+	fi
+endef
+
 .PHONY: controller-gen
 controller-gen: $(CONTROLLER_GEN)
-$(CONTROLLER_GEN): $(LOCALBIN)
-	GOBIN=$(LOCALBIN) go install sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_TOOLS_VERSION)
+$(CONTROLLER_GEN): FORCE | $(LOCALBIN)
+	$(call ensure-tool,$@,controller-gen,sigs.k8s.io/controller-tools/cmd/controller-gen,$(CONTROLLER_TOOLS_VERSION))
 
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE)
-$(KUSTOMIZE): $(LOCALBIN)
-	GOBIN=$(LOCALBIN) go install sigs.k8s.io/kustomize/kustomize/v5@$(KUSTOMIZE_VERSION)
+$(KUSTOMIZE): FORCE | $(LOCALBIN)
+	$(call ensure-tool,$@,kustomize,sigs.k8s.io/kustomize/kustomize/v5,$(KUSTOMIZE_VERSION))
 
 .PHONY: envtest
 envtest: $(ENVTEST)
-$(ENVTEST): $(LOCALBIN)
-	GOBIN=$(LOCALBIN) go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$(ENVTEST_VERSION)
+$(ENVTEST): FORCE | $(LOCALBIN)
+	$(call ensure-tool,$@,setup-envtest,sigs.k8s.io/controller-runtime/tools/setup-envtest,$(ENVTEST_VERSION))
+
+.PHONY: prepare-tools
+prepare-tools: controller-gen kustomize envtest
+	$(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path
 
 .PHONY: generate
 generate: controller-gen
@@ -71,6 +89,7 @@ test: manifests helm-crds generate fmt vet test-scripts envtest
 .PHONY: test-scripts
 test-scripts:
 	bash -n hack/*.sh .github/scripts/*.sh
+	hack/prepared-tools_test.sh
 	hack/render-runtime-smoke-sample_test.sh
 	hack/runtime-smoke_preflight_test.sh
 	hack/release-draft-lookup_test.sh
